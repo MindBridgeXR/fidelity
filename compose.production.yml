@@ -1,5 +1,6 @@
 x-app-environment: &app-environment
   NODE_ENV: production
+  PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST}
   HOST: 0.0.0.0
   PORT: 3000
   MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
@@ -44,13 +45,16 @@ x-logging: &logging
 
 services:
   db-init:
-    build:
-      context: .
-      target: runtime
-    image: ${APP_IMAGE:-fidelity:local}
+    profiles: [ops]
+    image: ${APP_IMAGE:?Set APP_IMAGE to the release image}
     environment:
       MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
     networks: [edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt:
+      - 'no-new-privileges:true'
+    cap_drop: [ALL]
     restart: 'no'
     command: ['node', 'dist/ops/init-db.js']
     logging: *logging
@@ -58,14 +62,18 @@ services:
     build:
       context: .
       target: runtime
-    image: ${APP_IMAGE:-fidelity:local}
+    image: ${APP_IMAGE:?Set APP_IMAGE to the release image}
     environment: *app-environment
     volumes:
-      - ${CREDENTIALS_DIR:-./certs}:/run/credentials:ro
+      - type: bind
+        source: ${CREDENTIALS_DIR:?Set the absolute host credential directory}
+        target: /run/credentials
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [edge]
-    depends_on:
-      db-init:
-        condition: service_completed_successfully
+    # This process owns both HTTP and the existing continuous durable wallet worker.
+    command: ['sh', '-c', 'node dist/ops/check-production.js && exec node dist/server.js']
     restart: unless-stopped
     init: true
     read_only: true

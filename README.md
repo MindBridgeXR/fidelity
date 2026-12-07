@@ -95,8 +95,10 @@ Never put the live database connection in that test environment.
 
 ## Deployment and version control
 
-[Deployment](DEPLOYMENT.md) uses an external Atlas database and an application/Caddy
-Compose stack. [Apple credential mounts](compose.apple-wallet.yml) remain read-only.
+[Lightsail deployment](DEPLOYMENT.md) targets Ubuntu 24.04 at
+`https://app.joinfidelity.site`, using the existing Atlas database and an application/Caddy
+Compose stack. The runbook includes official Docker installation commands, secure
+credential transfer, non-root preflight, initialization, startup, updates and rollback. [Apple credential mounts](compose.apple-wallet.yml) remain read-only.
 No database container or local database volume is included.
 
 `.env`, private certificates/keys, credentials, backups, generated builds,

@@ -80,12 +80,13 @@ cookie. The durable worker/outbox continues delivering updates asynchronously.
 ### Enable and restart
 
 The current private environment still uses `BASE_URL=http://localhost:3000` and
-`WALLET_MOCK=true`. **The remaining required setting is the actual public HTTPS
-backend origin.** No deployment or tunnel is created by this work. After HTTPS is
-available, set the following in the private server environment:
+`WALLET_MOCK=true`. **The deployment origin is now `https://app.joinfidelity.site`.** Public DNS,
+HTTPS reachability and device testing remain pending deployment. Follow the
+[Lightsail runbook](DEPLOYMENT.md) to configure the separate private production
+environment; the local development `.env` is intentionally unchanged:
 
 ```dotenv
-BASE_URL=https://YOUR-ACTUAL-PUBLIC-BACKEND-HOST
+BASE_URL=https://app.joinfidelity.site
 WALLET_MOCK=false
 ```
 

@@ -29,6 +29,29 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm check:release
+  container:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production Compose with placeholder configuration only
+        run: |
+          mkdir -p "$RUNNER_TEMP/fidelity-credentials"
+          APP_IMAGE=fidelity:ci CREDENTIALS_DIR="$RUNNER_TEMP/fidelity-credentials" docker compose --env-file .env.production.example -f compose.production.yml -f compose.apple-wallet.yml config --quiet
+      - run: docker build --target runtime --tag fidelity:ci .
+      - name: Check non-root runtime and production dependency imports without network
+        run: >-
+          docker run --rm --network none --entrypoint node fidelity:ci
+          -e "if(process.getuid()!==1000||process.getgid()!==1000)process.exit(1);
+          Promise.all([import('./dist/app.js'),import('./dist/ops/production-config.js')])
+          .then(()=>console.log('Runtime imports and UID/GID verified'))
+          .catch(()=>process.exit(1))"
+      - name: Validate Caddy configuration without serving traffic
+        run: >-
+          docker run --rm --network none -e PUBLIC_HOST=app.joinfidelity.site
+          --mount type=bind,source=$PWD/deploy/Caddyfile,target=/etc/caddy/Caddyfile,readonly
+          caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   atlas:
     if: github.event_name == 'workflow_dispatch' && inputs.atlas_tests
     runs-on: ubuntu-latest

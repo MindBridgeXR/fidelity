@@ -1,84 +1,358 @@
-# Deployment and operations
+# Ubuntu 24.04 Lightsail deployment
 
-Fidelity uses MongoDB Atlas exclusively. There are no local MongoDB containers,
-replica-init helpers, database volumes or PostgreSQL runtime services in the deployment.
-Prisma is used only for development type generation; persistence uses the native MongoDB adapter.
+Target: `git@github.com:MindBridgeXR/fidelity.git`, served at
+`https://app.joinfidelity.site` on one Ubuntu 24.04 Lightsail instance.
+These are operator instructions; preparing this repository does not deploy it.
 
-## Configuration
+## Architecture and prerequisites
 
-Use Node.js 22 and pnpm 10.18.3, or the existing Node 22 Docker image.
-Copy `.env.production.example` to a private `.env.production` and set:
+- One long-running `app` process serves HTTP and owns the existing continuous
+  durable wallet worker. Do not add a second worker, cron drain, or app replica.
+  Shutdown drains work; leases/outbox records survive restarts in Atlas.
+- Atlas is the only database. `ASSET_STORAGE=database` keeps uploaded merchant
+  logos and branding in Atlas. `/tmp/fidelity-assets` is a disposable cache that
+  can be recreated from Atlas; it is not the authoritative asset store.
+- Caddy publishes TCP 80/443 and UDP 443. The app's port 3000 is never published.
+  `TRUST_PROXY_HOPS=1` trusts only the Caddy hop. Production cookies are Secure.
+- Caddy's named `fidelity_caddy_data` and `fidelity_caddy_config` volumes persist
+  HTTPS state. Always use project name `fidelity`; the wrapper enforces it.
+  Do not delete these volumes during updates or rollback.
+- The application is UID/GID **1000:1000**, with a read-only root filesystem.
+  Apple credentials are read-only bind mounts outside Git and the image.
 
-- `MONGODB_URI`: the real authenticated Atlas URI with the application database.
-- `SESSION_SECRET`: a strong, generated server-only session secret.
-- `PUBLIC_HOST`: the DNS host served by Caddy.
-- `BASE_URL`: that same actual HTTPS root origin, without path/query/credentials.
-- Twilio account, auth token, Verify service and approved country allowlist.
-- Apple signing settings from [Apple Wallet setup](APPLE_WALLET_SETUP.md).
+Create/attach a [Lightsail static IP](https://docs.aws.amazon.com/lightsail/latest/userguide/lightsail-create-static-ip.html).
+Set DNS `A app.joinfidelity.site` to that address. Publish an `AAAA` record only
+if IPv6 is configured and reachable. In the [Lightsail firewall](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-firewall-rules-reference.html),
+allow TCP 80/443 publicly, optionally UDP 443 for HTTP/3, and restrict SSH TCP 22
+to your administrative IP. Do not open 3000, 27017, or 5432. Allow outbound DNS,
+Atlas SRV endpoints, HTTPS to Twilio/Apple/ACME/registries, and GitHub SSH.
+Allow the instance's actual outbound IP in Atlas's network access list.
 
-Keep mock Wallet mode until signing and the public origin are ready. Real issuance
-requires genuine OTP approval and a protected enrollment handoff. Never use an
-example/localhost URL in a customer pass. No Google provider or payment collection
-provider is added by this rollout.
+[Caddy's HTTPS prerequisites](https://caddyserver.com/docs/automatic-https) are DNS,
+reachable ports 80/443, and writable persistent certificate storage. Configure
+DNS/firewalls before first startup. Docker-published ports can bypass UFW rules;
+use the Lightsail firewall as the public boundary and review Docker's guidance.
 
-Atlas must permit the runtime host's network access and support transactions.
-Use an appropriately scoped database user; indexes must be creatable. Keep database
-credentials out of images, source control and command arguments. Tests use separate
-Atlas databases and never the live customer database.
+## 1. Install Docker on Ubuntu
 
-## Container startup
-
-A Linux host needs Docker Compose v2, working DNS, and inbound TCP 80/443 for Caddy.
-Review the resolved configuration privately before starting; do not log expanded
-secret values. Validate without printing configuration:
-
-```sh
-docker compose --env-file .env.production -f compose.production.yml config --quiet
-docker compose --env-file .env.production -f compose.production.yml up -d --build --wait
-```
-
-The `db-init` service verifies the Atlas connection and installs indexes; the
-application starts afterward, and Caddy provides HTTPS. The app has no directly
-published host port. Caddy is the controlled ingress; `TRUST_PROXY_HOPS=1` is set
-for this single proxy. The application and initializer require outbound Atlas
-access. MongoDB data and persistent branding assets are stored in Atlas; derived
-asset files use ephemeral `/tmp` storage in the container.
-
-To mount Apple credentials, set `CREDENTIALS_DIR` privately and add
-`-f compose.apple-wallet.yml` to both commands. The files remain outside the image
-and are mounted read-only. Container user `node` (UID 1000) needs read access to
-the supplied certificates/key and search access to the directory. Do not make
-private keys world-readable. Keep the encrypted-key passphrase server-side.
-
-## Local process startup
+Run on the Lightsail host, not on your Mac. These commands follow
+[Docker's official Ubuntu apt-repository installation](https://docs.docker.com/engine/install/ubuntu/),
+which supports Ubuntu 24.04 Noble. On a fresh host, install the official packages:
 
 ```sh
-nvm use
-pnpm install --frozen-lockfile
-pnpm db:generate
-pnpm build
-pnpm start
+sudo apt update
+sudo apt install -y ca-certificates curl git
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF_DOCKER
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF_DOCKER
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo docker version
+sudo docker compose version
 ```
 
-The process loads the private `.env`. Stop the previous process before restarting.
-Use a trusted HTTPS reverse proxy before real-device Wallet testing. This repository
-does not create a public tunnel or deploy automatically.
+For a host with conflicting distribution packages, review them first with
+`dpkg --get-selections docker.io docker-compose docker-compose-v2 docker-doc docker-buildx podman-docker containerd runc`.
+Remove only the conflicts following Docker's official instructions before installing.
+This runbook keeps Docker commands under `sudo`; adding a user to the Docker group
+would grant root-equivalent privileges. Do not install a local database service.
 
-## Operations
+## 2. Read-only GitHub access and release source
 
-- Check `/healthz` and `/readyz` through the intended HTTPS origin.
-- Confirm `/staff/login` redirects each role correctly and rejects cross-merchant access.
-- Test enrollment, SMS approval, Add to Wallet, registration, cashier confirmation and subsequent updates.
-- Keep `/v1/*` reachable; Apple callbacks use Wallet protocol credentials, not staff sessions.
-- Wallet delivery remains asynchronous and durable. `pnpm wallets:status` reports
-  delivery state; use existing retry tooling deliberately for failed deliveries.
-- Use Atlas-managed backup/restore procedures and protect access to backup data.
-  No local database or automated live-data migration is part of startup.
-- Review `pnpm tiers:backfill` and `pnpm migrate:programs-roles` documentation and
-  dry-run output before any explicitly approved data transition.
-- The historical PostgreSQL import command is retained as a separate migration
-  tool, not an application dependency or startup step. Do not run it automatically.
-- Keep subscription and billing permissions unchanged; payments remain manual.
+Use an existing authorized SSH key or create a dedicated repository
+[read-only deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys).
+For a new key on Lightsail:
 
-CI checks and the manual Atlas test environment are described in [README](README.md).
-Do not run fixture or browser acceptance seeding commands against live customer data.
+```sh
+install -d -m 0700 "$HOME/.ssh"
+ssh-keygen -t ed25519 -f "$HOME/.ssh/fidelity_github" -C fidelity-lightsail
+```
+
+Add only `fidelity_github.pub` to this repository's GitHub Settings → Deploy keys;
+leave write access disabled. Keep the private key on the server. If needed, add
+this entry to your existing `~/.ssh/config` using an editor:
+
+```sshconfig
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/fidelity_github
+    IdentitiesOnly yes
+```
+
+Check the host key against [GitHub's official SSH fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+before trusting the first connection. An encrypted key may prompt for its passphrase.
+Clone once as `ubuntu`:
+
+```sh
+sudo install -d -o ubuntu -g ubuntu -m 0755 /opt/fidelity /opt/fidelity/releases
+git clone git@github.com:MindBridgeXR/fidelity.git /opt/fidelity/repository
+git -C /opt/fidelity/repository fetch origin --tags
+FIDELITY_RELEASE=$(git -C /opt/fidelity/repository rev-parse origin/main)
+git -C /opt/fidelity/repository worktree add --detach "/opt/fidelity/releases/$FIDELITY_RELEASE" "$FIDELITY_RELEASE"
+FIDELITY_RELEASE_DIR="/opt/fidelity/releases/$FIDELITY_RELEASE"
+printf '%s\n' "$FIDELITY_RELEASE"
+```
+
+Review that commit before continuing. Each release directory and image is named
+with its full Git SHA. Keep previous release directories/images for rollback.
+If the chosen worktree already exists, reuse it rather than recreating it.
+
+## 3. Prepare and transfer private configuration
+
+The checked-in `.env.production.example` contains only non-secret identifiers,
+paths and placeholder credentials. On your Mac, from the reviewed repository:
+
+```sh
+umask 077
+cp .env.production.example "$HOME/fidelity-production.env"
+nano "$HOME/fidelity-production.env"
+```
+
+Replace placeholders privately with the **existing Atlas connection/database**,
+your persistent `SESSION_SECRET` if one already exists, working Twilio
+account/auth token/Verify service, and existing encrypted-key passphrase.
+If no persistent session secret has been configured, this local command generates
+one directly into the private file without displaying it. It leaves an existing
+non-placeholder value unchanged:
+
+```sh
+python3 - <<'PY_SECRET'
+from pathlib import Path
+import secrets
+p = Path.home() / 'fidelity-production.env'
+lines = p.read_text().splitlines()
+for i, line in enumerate(lines):
+    if line.startswith('SESSION_SECRET='):
+        value = line.split('=', 1)[1].strip()
+        if not value or value.startswith('replace-with-'):
+            lines[i] = 'SESSION_SECRET=' + secrets.token_hex(32)
+        break
+else:
+    lines.append('SESSION_SECRET=' + secrets.token_hex(32))
+p.write_text('\n'.join(lines) + '\n')
+p.chmod(0o600)
+print('Private session-secret configuration prepared; no value displayed.')
+PY_SECRET
+```
+
+Reuse stable secrets; do not regenerate
+session secrets or Apple identities for each release. URL-encode the Atlas
+password in its URI. Single-quote dotenv values containing `$`, `#` or spaces;
+keep this file private and never paste its contents into chat or logs.
+
+The intended non-secret settings are already in the example:
+
+```dotenv
+PUBLIC_HOST=app.joinfidelity.site
+BASE_URL=https://app.joinfidelity.site
+WALLET_MOCK=false
+CREDENTIALS_DIR=/etc/fidelity/apple-wallet
+APPLE_TEAM_ID=Q69L6F3CJM
+APPLE_PASS_TYPE_ID=pass.com.mindbridgexr.fidelity
+APPLE_SIGNER_CERT_PATH=/run/credentials/signerCert.fixed.pem
+APPLE_SIGNER_KEY_PATH=/run/credentials/signerKey.pem
+APPLE_WWDR_CERT_PATH=/run/credentials/wwdr.pem
+TWILIO_VERIFY_ALLOWED_COUNTRIES=QA,TN,DZ
+```
+
+Confirm those countries remain approved in Twilio Geo Permissions, the service
+uses six-digit codes, and trial destinations are verified if the account is
+still a trial. No automated deployment check sends SMS or marks verification
+approved. Enrollment still requires a genuine server-side Twilio approval.
+
+Use a verified SSH host connection to transfer files. Set `FIDELITY_SSH_KEY` to
+your **Lightsail SSH login key**, not the Apple signing key:
+
+```sh
+FIDELITY_SSH_KEY="$HOME/.ssh/LightsailDefaultKey.pem"
+FIDELITY_SERVER=ubuntu@app.joinfidelity.site
+ssh -i "$FIDELITY_SSH_KEY" "$FIDELITY_SERVER" 'umask 077; mkdir -p "$HOME/fidelity-upload"'
+scp -i "$FIDELITY_SSH_KEY" \
+  /Users/iadhhamdi/Projects/fidelity-main/apple-wallet/signerCert.fixed.pem \
+  /Users/iadhhamdi/Projects/fidelity-main/apple-wallet/signerKey.pem \
+  /Users/iadhhamdi/Projects/fidelity-main/apple-wallet/wwdr.pem \
+  "$HOME/fidelity-production.env" \
+  "$FIDELITY_SERVER:fidelity-upload/"
+```
+
+On Lightsail, install the files outside the repository. Group **1000** matches
+container GID 1000; no world-readable key permissions are needed:
+
+```sh
+sudo install -d -o root -g root -m 0755 /etc/fidelity
+sudo install -d -o root -g 1000 -m 0750 /etc/fidelity/apple-wallet
+sudo install -o root -g root -m 0600 "$HOME/fidelity-upload/fidelity-production.env" /etc/fidelity/production.env
+sudo install -o root -g 1000 -m 0640 "$HOME/fidelity-upload/signerCert.fixed.pem" /etc/fidelity/apple-wallet/signerCert.fixed.pem
+sudo install -o root -g 1000 -m 0640 "$HOME/fidelity-upload/signerKey.pem" /etc/fidelity/apple-wallet/signerKey.pem
+sudo install -o root -g 1000 -m 0640 "$HOME/fidelity-upload/wwdr.pem" /etc/fidelity/apple-wallet/wwdr.pem
+sudo stat -c '%a %u:%g %n' /etc/fidelity/production.env /etc/fidelity/apple-wallet /etc/fidelity/apple-wallet/*.pem
+```
+
+Verify the install succeeded, then remove only the staging copies:
+
+```sh
+rm -- "$HOME/fidelity-upload/fidelity-production.env" "$HOME/fidelity-upload/signerCert.fixed.pem" "$HOME/fidelity-upload/signerKey.pem" "$HOME/fidelity-upload/wwdr.pem"
+rmdir "$HOME/fidelity-upload"
+```
+
+Never bake these credentials into images, copy them into a release directory,
+use build arguments for secrets, or display expanded Compose/environment output.
+The overlay uses a read-only bind mount with `create_host_path: false` so a missing
+credential directory fails instead of silently becoming an empty directory.
+
+## 4. Build, validate, initialize, start
+
+Use the variables from step 2; in a new SSH session set them to the chosen SHA again.
+The wrapper selects both Compose files, the fixed `fidelity` project, the private
+`/etc/fidelity/production.env`, and image `fidelity:<release SHA>` without sourcing
+secrets into your interactive shell.
+
+```sh
+set -euo pipefail
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" config --quiet
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" build --pull app
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" pull caddy
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" run --rm --no-deps app node dist/ops/check-production.js
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" --profile ops run --rm --no-deps db-init
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
+```
+
+The preflight runs as the actual **1000:1000** image user and must report
+`runtimeUid:1000`, `signingFilesReadable:true`, and `signingCredentialsValid:true`.
+It reads the mounted files, decrypts the key in memory, and checks identifiers,
+key/certificate match, validity and WWDR signature through the existing loader.
+It does not contact Atlas, Twilio, Apple, or the worker. Do not continue on failure;
+check directory/group permissions and private settings without printing secrets.
+The same preflight runs before every backend container start/restart.
+
+`db-init` only installs the existing indexes and singleton update clock
+idempotently. It does not seed accounts, reset data, run backfills, or convert
+historical records. The unchanged backend startup also ensures these indexes.
+Never run demo fixture, seed, bootstrap, reset, or migration commands as deployment steps.
+No separate worker service is needed: backend `onReady` starts its existing
+continuous outbox loop, and SIGTERM drains it before disconnecting Atlas.
+
+## 5. Status, logs and acceptance
+
+```sh
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" ps
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" logs --tail=100 app
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" logs --tail=100 caddy
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" exec -T app node dist/ops/wallets.js status
+curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/healthz
+curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/readyz
+```
+
+Caddy initially obtains its certificate; if HTTPS is not ready yet, inspect its
+sanitized logs and DNS/firewall configuration, then retry the curl checks.
+Do not use `curl -k` as an acceptance check. App health alone does not prove
+Twilio reachability or Apple device installation/APNs delivery.
+
+Manually verify staff role redirects, merchant isolation and subscription checks.
+On iPhone: open `/join/<merchant-slug>` → receive SMS on your owned number → verify →
+Add to Apple Wallet → tap **Add** → scan in the merchant dashboard → apply/confirm
+the displayed discount → check progress and the subsequent Wallet update.
+Verify that an actual Apple device registration was observed; download alone is
+not installation. Apple `/v1/*` routes retain Wallet-protocol authentication and
+do not need staff or enrollment cookies. No production verification bypass exists.
+This manual acceptance can send a paid SMS; automated checks do not.
+
+## 6. Update without discarding rollback state
+
+Keep the current SHA (or copy it into the non-secret release record below), fetch
+and review the new commit, then create a new detached worktree:
+
+```sh
+set -euo pipefail
+FIDELITY_PREVIOUS_RELEASE=$(sudo cat /etc/fidelity/current-release)
+git -C /opt/fidelity/repository fetch origin --tags
+FIDELITY_RELEASE=$(git -C /opt/fidelity/repository rev-parse origin/main)
+FIDELITY_RELEASE_DIR="/opt/fidelity/releases/$FIDELITY_RELEASE"
+git -C /opt/fidelity/repository worktree add --detach "$FIDELITY_RELEASE_DIR" "$FIDELITY_RELEASE"
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" config --quiet
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" build --pull app
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" run --rm --no-deps app node dist/ops/check-production.js
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" --profile ops run --rm --no-deps db-init
+printf '%s\n' "$FIDELITY_PREVIOUS_RELEASE" | sudo tee /etc/fidelity/previous-release > /dev/null
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
+curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/readyz
+printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
+```
+
+For the first deployment, after the HTTPS health checks succeed, record it with:
+
+```sh
+printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
+```
+
+The previous-release record is saved before replacement so it also works when an
+update fails its startup/health check. In a later/new session, load the current value first:
+`FIDELITY_RELEASE=$(sudo cat /etc/fidelity/current-release)`.
+These files contain only Git SHAs, never secrets. Update the record after health
+checks succeed. If `origin/main` has not changed, reuse the existing worktree/image;
+do not overwrite an immutable image tag. Do not prune previous release images,
+remove worktrees, run `down -v`, or drop Caddy volumes during the rollback window.
+A single-instance replacement may briefly interrupt HTTP requests.
+
+Do not change credentials or `SESSION_SECRET` just because code changed. If a
+release requires configuration changes, keep a root-only copy of the prior env
+outside Git and review compatibility before updating it. Keep Caddy updates
+separate; the update procedure above does not pull a new Caddy image automatically.
+Pin its image digest separately if stricter Caddy version reproducibility is required.
+
+## 7. Roll back application code
+
+Set the previous SHA from the record (or an explicitly reviewed compatible release).
+Use its retained image and its own Compose/Caddy configuration; do not rebuild:
+
+```sh
+set -euo pipefail
+FIDELITY_RELEASE=$(sudo cat /etc/fidelity/previous-release)
+FIDELITY_RELEASE_DIR="/opt/fidelity/releases/$FIDELITY_RELEASE"
+sudo docker image inspect "fidelity:$FIDELITY_RELEASE" --format '{{.Id}}'
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" config --quiet
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" run --rm --no-deps app node dist/ops/check-production.js
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
+curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/readyz
+printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
+```
+
+If configuration changed, restore the reviewed root-only prior environment before
+running these commands. Rolling back code does **not** reverse purchases,
+verification evidence, indexes, or billing changes in Atlas. Only use a release
+compatible with current data. No database rollback, destructive migration, seed,
+or reset is included. Merchant assets, wallet identities and Caddy certificates
+are retained. Use Atlas-managed backups for independently approved data recovery.
+
+## Local validation and remaining host checks
+
+Run `pnpm typecheck`, `pnpm build`, and the focused unit tests in
+`tests/unit/production.test.ts`. They cover production configuration rejection and
+restoration of assets after local-cache loss without connecting to a database.
+The GitHub `container` job builds the production image, checks UID/GID and
+production dependency imports without network, and validates the Caddyfile.
+It starts neither the backend nor an SMS/Wallet transaction.
+
+Actual image build/start, Linux mount readability, public DNS/TLS, Atlas network
+access, real SMS and device/APNs acceptance require Docker/the target host.
+Do not claim those checks have passed based only on local TypeScript tests.
+
+Preparation checks on December 7, 2026: merged Compose configuration validated with
+the checksum-verified official Compose 5.8.1 CLI and placeholder-only inputs;
+pinned pnpm 10.18.3 frozen-lock validation, TypeScript build/typecheck, lint,
+formatting and 33 focused unit tests passed. The real signing files loaded and
+validated under local non-root UID 501 without network calls. An ephemeral
+in-process session secret was used only for that offline check; no private
+configuration or staff session was changed. Container UID 1000 readability and
+an actual image build remain host/CI checks because no local Docker engine is
+installed. No Atlas connection, initialization, SMS, APNs call or deployment was run.
