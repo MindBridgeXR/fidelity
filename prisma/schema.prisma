@@ -1,0 +1,394 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Restaurant {
+  id                        String            @id @default(uuid()) @db.Uuid
+  slug                      String            @unique
+  name                      String
+  logoUrl                   String?
+  brandColor                String            @default("#B71C1C")
+  stampCount                Int               @default(8)
+  defaultCountry            String            @default("QA")
+  timeZone                  String            @default("UTC")
+  cooldownSeconds           Int               @default(10)
+  iconSvg                   String?
+  programName               String?
+  cardTagline               String?
+  cardBackgroundColor       String?
+  cardAccentColor           String?
+  heroUrl                   String?
+  activeTierProgramId       String?
+  activeTierProgramRevision Int?
+  billingPolicy             String?
+  cardTheme                 String            @default("classic")
+  stampIcon                 String            @default("cup")
+  cardRevision              Int               @default(0)
+  status                    MerchantStatus    @default(ACTIVE)
+  currency                  String?
+  purchaseMode              Boolean           @default(false)
+  menuRevision              Int               @default(0)
+  tiers                     Tier[]
+  staff                     StaffUser[]
+  customers                 Customer[]
+  assets                    RestaurantAsset[]
+  menuItems                 MenuItem[]
+  purchases                 Purchase[]
+  invitations               StaffInvitation[]
+  contexts                  StaffSession[]
+  loyaltyPrograms           LoyaltyProgram[]  @relation("MerchantPrograms")
+  currentLoyaltyProgramId   String?           @db.Uuid
+  currentLoyaltyProgram     LoyaltyProgram?   @relation("CurrentLoyaltyProgram", fields: [currentLoyaltyProgramId], references: [id], onDelete: Restrict)
+}
+
+enum StaffRole {
+  MASTER_ADMIN
+  MERCHANT
+}
+
+enum MerchantStatus {
+  DRAFT
+  ACTIVE
+}
+
+model RestaurantAsset {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  storageKey   String     @unique
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId])
+}
+
+model StoredAsset {
+  key       String   @id
+  content   Bytes
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model Tier {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  name         String
+  minPoints    Int
+  discountPct  Int
+  color        String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([restaurantId, minPoints])
+}
+
+model StaffUser {
+  id           String         @id @default(uuid()) @db.Uuid
+  restaurantId String?        @db.Uuid
+  role         StaffRole      @default(MERCHANT)
+  disabled     Boolean        @default(false)
+  email        String         @unique
+  passwordHash String
+  name         String
+  restaurant   Restaurant?    @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  drinkEvents  DrinkEvent[]
+  sessions     StaffSession[]
+  purchases    Purchase[]
+
+  @@index([restaurantId])
+}
+
+model StaffSession {
+  id                  String      @id @default(uuid()) @db.Uuid
+  tokenHash           String      @unique
+  staffUserId         String      @db.Uuid
+  expiresAt           DateTime    @db.Timestamptz(3)
+  createdAt           DateTime    @default(now()) @db.Timestamptz(3)
+  staff               StaffUser   @relation(fields: [staffUserId], references: [id], onDelete: Cascade)
+  restaurantContextId String?     @db.Uuid
+  restaurantContext   Restaurant? @relation(fields: [restaurantContextId], references: [id], onDelete: SetNull)
+
+  @@index([staffUserId])
+  @@index([expiresAt])
+}
+
+model Customer {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  name         String
+  email        String?
+  mobileVerifiedAt DateTime? @db.Timestamptz(3)
+  phoneE164    String
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  pass         Pass?
+
+  @@unique([restaurantId, phoneE164])
+}
+
+model Pass {
+  lastLoyaltyConfirmationAt DateTime? @db.Timestamptz(3)
+  qualifyingPurchaseCount Int                 @default(0)
+  tierProgressVersion     Int                 @default(0)
+  id                      String              @id @default(uuid()) @db.Uuid
+  customerId              String              @unique @db.Uuid
+  token                   String              @unique
+  appleSerial             String              @unique @default(uuid())
+  appleAuthToken          String              @unique
+  googleObjectId          String              @unique @default(uuid())
+  createdAt               DateTime            @default(now()) @db.Timestamptz(3)
+  lastUpdated             DateTime            @default(now()) @db.Timestamptz(3)
+  updateTag               BigInt              @default(0)
+  customer                Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  drinkEvents             DrinkEvent[]
+  appleRegistrations      AppleRegistration[]
+  walletDeliveries        WalletDelivery[]
+  purchases               Purchase[]
+  rewardBalanceMilli      BigInt              @default(0)
+  refundedDrinks          Int                 @default(0)
+  loyaltyEntries          LoyaltyEntry[]
+}
+
+model AppleDevice {
+  id              String              @id @default(uuid()) @db.Uuid
+  deviceLibraryId String              @unique
+  pushToken       String
+  updatedAt       DateTime            @default(now()) @updatedAt @db.Timestamptz(3)
+  registrations   AppleRegistration[]
+}
+
+model AppleRegistration {
+  passId    String      @db.Uuid
+  deviceId  String      @db.Uuid
+  updateTag BigInt      @default(0)
+  pass      Pass        @relation(fields: [passId], references: [id], onDelete: Cascade)
+  device    AppleDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@id([passId, deviceId])
+  @@index([deviceId])
+}
+
+model PassUpdateClock {
+  id    Int    @id
+  value BigInt @default(0)
+}
+
+enum WalletProvider {
+  GOOGLE
+  APPLE
+}
+
+enum DeliveryStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+model WalletDelivery {
+  id            String         @id @default(uuid()) @db.Uuid
+  passId        String         @db.Uuid
+  provider      WalletProvider
+  revision      BigInt         @default(1)
+  status        DeliveryStatus @default(PENDING)
+  attempts      Int            @default(0)
+  availableAt   DateTime       @default(now()) @db.Timestamptz(3)
+  lockedUntil   DateTime?      @db.Timestamptz(3)
+  leaseToken    String?        @db.Uuid
+  lastErrorCode String?
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime       @default(now()) @updatedAt @db.Timestamptz(3)
+  pass          Pass           @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  @@unique([passId, provider])
+  @@index([provider, status, availableAt])
+}
+
+model DrinkEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  passId         String    @db.Uuid
+  staffUserId    String    @db.Uuid
+  idempotencyKey String    @unique
+  result         Json?
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  pass           Pass      @relation(fields: [passId], references: [id], onDelete: Restrict)
+  staff          StaffUser @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+  purchaseId     String?   @db.Uuid
+  purchase       Purchase? @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+
+  @@index([passId, createdAt])
+  @@index([staffUserId, createdAt])
+  @@index([purchaseId])
+}
+
+model StaffInvitation {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  email        String
+  name         String
+  role         StaffRole
+  tokenHash    String     @unique
+  expiresAt    DateTime   @db.Timestamptz(3)
+  acceptedAt   DateTime?  @db.Timestamptz(3)
+  revokedAt    DateTime?  @db.Timestamptz(3)
+  createdAt    DateTime   @default(now()) @db.Timestamptz(3)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+
+  @@index([restaurantId])
+}
+
+model AuditEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorId      String   @db.Uuid
+  restaurantId String?  @db.Uuid
+  action       String
+  subjectId    String
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([restaurantId, createdAt])
+}
+
+model MenuItem {
+  id           String         @id @default(uuid()) @db.Uuid
+  restaurantId String         @db.Uuid
+  name         String
+  category     String
+  variant      String
+  priceMinor   Int
+  active       Boolean        @default(true)
+  restaurant   Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  lines        PurchaseLine[]
+
+  @@index([restaurantId, active])
+}
+
+model Purchase {
+  id                  String           @id @default(uuid()) @db.Uuid
+  restaurantId        String           @db.Uuid
+  passId              String           @db.Uuid
+  staffUserId         String           @db.Uuid
+  idempotencyKey      String           @unique
+  inputHash           String
+  currency            String
+  menuRevision        Int
+  programRevision     Int
+  tierProgramId       String?
+  tierProgramRevision Int?
+  tierRulesSnapshot   Json?
+  subtotalMinor       Int
+  discountMinor       Int
+  totalMinor          Int
+  quantity            Int
+  result              Json
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+  restaurant          Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  pass                Pass             @relation(fields: [passId], references: [id], onDelete: Restrict)
+  staff               StaffUser        @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+  lines               PurchaseLine[]
+  drinkEvents         DrinkEvent[]
+  loyaltyProgramId    String?          @db.Uuid
+  loyaltyProgram      LoyaltyProgram?  @relation(fields: [loyaltyProgramId], references: [id], onDelete: Restrict)
+  earnedMilli         BigInt           @default(0)
+  redeemedMilli       BigInt           @default(0)
+  rewardItemId        String?          @db.Uuid
+  loyaltyEntries      LoyaltyEntry[]
+  refunds             PurchaseRefund[]
+
+  @@index([restaurantId, createdAt])
+}
+
+model PurchaseLine {
+  id             String       @id @default(uuid()) @db.Uuid
+  purchaseId     String       @db.Uuid
+  menuItemId     String       @db.Uuid
+  name           String
+  variant        String
+  unitPriceMinor Int
+  quantity       Int
+  purchase       Purchase     @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  menuItem       MenuItem     @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  refundLines    RefundLine[]
+}
+
+enum LoyaltyMode {
+  LEGACY
+  SPEND
+  STAMPS
+}
+
+model LoyaltyProgram {
+  id                String         @id @default(uuid()) @db.Uuid
+  restaurantId      String         @db.Uuid
+  revision          Int
+  mode              LoyaltyMode
+  pointsPerCurrency Int
+  rewardCostMilli   BigInt
+  rewardValueMinor  Int
+  rewardItemId      String?        @db.Uuid
+  createdAt         DateTime       @default(now()) @db.Timestamptz(3)
+  restaurant        Restaurant     @relation("MerchantPrograms", fields: [restaurantId], references: [id], onDelete: Restrict)
+  currentFor        Restaurant[]   @relation("CurrentLoyaltyProgram")
+  purchases         Purchase[]
+  entries           LoyaltyEntry[]
+
+  @@unique([restaurantId, revision])
+}
+
+enum LoyaltyEntryKind {
+  EARN
+  REDEEM
+  REFUND_EARN
+  REFUND_REDEEM
+}
+
+model LoyaltyEntry {
+  id          String           @id @default(uuid()) @db.Uuid
+  passId      String           @db.Uuid
+  purchaseId  String           @db.Uuid
+  programId   String           @db.Uuid
+  refundId    String?          @db.Uuid
+  kind        LoyaltyEntryKind
+  amountMilli BigInt
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  pass        Pass             @relation(fields: [passId], references: [id], onDelete: Restrict)
+  purchase    Purchase         @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  program     LoyaltyProgram   @relation(fields: [programId], references: [id], onDelete: Restrict)
+  refund      PurchaseRefund?  @relation(fields: [refundId], references: [id], onDelete: Restrict)
+
+  @@index([passId, createdAt])
+}
+
+model PurchaseRefund {
+  id                    String         @id @default(uuid()) @db.Uuid
+  purchaseId            String         @db.Uuid
+  actorId               String         @db.Uuid
+  idempotencyKey        String         @unique
+  inputHash             String
+  reason                String
+  quantity              Int
+  totalMinor            Int
+  earnedReversedMilli   BigInt
+  redeemedRestoredMilli BigInt
+  result                Json
+  createdAt             DateTime       @default(now()) @db.Timestamptz(3)
+  purchase              Purchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  lines                 RefundLine[]
+  entries               LoyaltyEntry[]
+
+  @@index([purchaseId])
+}
+
+model RefundLine {
+  id             String         @id @default(uuid()) @db.Uuid
+  refundId       String         @db.Uuid
+  purchaseLineId String         @db.Uuid
+  quantity       Int
+  totalMinor     Int
+  refund         PurchaseRefund @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id], onDelete: Restrict)
+
+  @@unique([refundId, purchaseLineId])
+}

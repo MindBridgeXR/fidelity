@@ -1,0 +1,2 @@
+# Preserve the unmodified Apple-provided badge artwork, including its original whitespace.
+public/add-to-apple-wallet-en.svg -whitespace

@@ -1,0 +1,114 @@
+x-app-environment: &app-environment
+  NODE_ENV: production
+  HOST: 0.0.0.0
+  PORT: 3000
+  MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
+  BASE_URL: ${BASE_URL:?Set BASE_URL}
+  SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET}
+  STRIP_CACHE_DIR: /tmp/fidelity-assets
+  ASSET_STORAGE: database
+  TRUST_PROXY_HOPS: 1
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  WALLET_MOCK: ${WALLET_MOCK:-true}
+  WALLET_POLL_INTERVAL_MS: ${WALLET_POLL_INTERVAL_MS:-1000}
+  WALLET_MAX_ATTEMPTS: ${WALLET_MAX_ATTEMPTS:-5}
+  WALLET_CONCURRENCY: ${WALLET_CONCURRENCY:-2}
+  TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+  TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+  TWILIO_VERIFY_SERVICE_SID: ${TWILIO_VERIFY_SERVICE_SID:-}
+  TWILIO_VERIFY_ALLOWED_COUNTRIES: ${TWILIO_VERIFY_ALLOWED_COUNTRIES:-}
+  TWILIO_VERIFY_CODE_TTL_SECONDS: ${TWILIO_VERIFY_CODE_TTL_SECONDS:-600}
+  VERIFY_LIMIT_WINDOW_SECONDS: ${VERIFY_LIMIT_WINDOW_SECONDS:-3600}
+  VERIFY_PHONE_SEND_LIMIT: ${VERIFY_PHONE_SEND_LIMIT:-5}
+  VERIFY_IP_SEND_LIMIT: ${VERIFY_IP_SEND_LIMIT:-10}
+  VERIFY_PHONE_CHECK_LIMIT: ${VERIFY_PHONE_CHECK_LIMIT:-15}
+  VERIFY_IP_CHECK_LIMIT: ${VERIFY_IP_CHECK_LIMIT:-30}
+  APPLE_PASS_TYPE_ID: ${APPLE_PASS_TYPE_ID:-}
+  APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+  APPLE_SIGNER_CERT_PATH: ${APPLE_SIGNER_CERT_PATH:-}
+  APPLE_SIGNER_KEY_PATH: ${APPLE_SIGNER_KEY_PATH:-}
+  APPLE_SIGNER_KEY_PASSPHRASE: ${APPLE_SIGNER_KEY_PASSPHRASE:-}
+  APPLE_WWDR_CERT_PATH: ${APPLE_WWDR_CERT_PATH:-}
+  APPLE_SIGNER_CERT_BASE64: ${APPLE_SIGNER_CERT_BASE64:-}
+  APPLE_SIGNER_KEY_BASE64: ${APPLE_SIGNER_KEY_BASE64:-}
+  APPLE_WWDR_CERT_BASE64: ${APPLE_WWDR_CERT_BASE64:-}
+  GOOGLE_ISSUER_ID: ${GOOGLE_ISSUER_ID:-}
+  GOOGLE_SERVICE_ACCOUNT_JSON_PATH: ${GOOGLE_SERVICE_ACCOUNT_JSON_PATH:-}
+  GOOGLE_SERVICE_ACCOUNT_JSON: ${GOOGLE_SERVICE_ACCOUNT_JSON:-}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  db-init:
+    build:
+      context: .
+      target: runtime
+    image: ${APP_IMAGE:-fidelity:local}
+    environment:
+      MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
+    networks: [edge]
+    restart: 'no'
+    command: ['node', 'dist/ops/init-db.js']
+    logging: *logging
+  app:
+    build:
+      context: .
+      target: runtime
+    image: ${APP_IMAGE:-fidelity:local}
+    environment: *app-environment
+    volumes:
+      - ${CREDENTIALS_DIR:-./certs}:/run/credentials:ro
+    networks: [edge]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt:
+      - 'no-new-privileges:true'
+    cap_drop: [ALL]
+    stop_grace_period: 90s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/readyz',{signal:AbortSignal.timeout(4000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    logging: *logging
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST}
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+      - '${HTTPS_PORT:-443}:443/udp'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  edge:
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,25 @@
+# Only build inputs enter the context. In particular, no live onboarding JSON,
+# wallet credentials, local env files, test certificates or node_modules.
+**
+!package.json
+!pnpm-lock.yaml
+!tsconfig*.json
+!src/
+!src/**
+!public/
+!public/**
+!prisma/
+!prisma/schema.prisma
+!seed/
+!seed/*.ts
+!seed/restaurant.example.json
+!scripts/
+!scripts/**
+**/.env*
+**/*.pem
+**/*.cer
+**/*.p12
+**/*.p8
+**/*.key
+**/*service-account*.json
+!scripts/certificates/apple-root-ca.pem

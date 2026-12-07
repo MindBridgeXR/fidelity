@@ -1,0 +1,18 @@
+{
+  "slug": "demo-cafe",
+  "name": "Demo Café",
+  "brandColor": "#B71C1C",
+  "stampCount": 8,
+  "defaultCountry": "QA",
+  "timeZone": "Asia/Qatar",
+  "cooldownSeconds": 10,
+  "tiers": [{ "name": "Red", "minPoints": 0, "discountPct": 15, "color": "#C62828" }],
+  "staff": [
+    {
+      "email": "staff@demo.cafe",
+      "name": "Sara",
+      "password": "change-me",
+      "role": "MERCHANT"
+    }
+  ]
+}

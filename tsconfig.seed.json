@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist-seed",
+    "sourceMap": false
+  },
+  "include": ["seed/**/*.ts"],
+  "exclude": ["seed/tierAcceptance.ts", "seed/billingAcceptance.ts", "seed/cashierAcceptance.ts"]
+}

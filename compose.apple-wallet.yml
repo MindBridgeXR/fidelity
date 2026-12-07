@@ -1,0 +1,18 @@
+# Overlay for compose.production.yml; credentials stay on the host, mounted read-only.
+# Use a private production env file with BASE_URL, WALLET_MOCK=false and the key
+# passphrase supplied by your server-side secret environment.
+services:
+  app:
+    environment:
+      APPLE_PASS_TYPE_ID: pass.com.mindbridgexr.fidelity
+      APPLE_TEAM_ID: Q69L6F3CJM
+      APPLE_SIGNER_CERT_PATH: /run/credentials/signerCert.fixed.pem
+      APPLE_SIGNER_KEY_PATH: /run/credentials/signerKey.pem
+      APPLE_WWDR_CERT_PATH: /run/credentials/wwdr.pem
+    volumes:
+      - type: bind
+        source: ${CREDENTIALS_DIR:?Set CREDENTIALS_DIR to the absolute host credential directory}
+        target: /run/credentials
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,0 +1,307 @@
+.customer-card-page {
+  background: #efeee8;
+}
+.service-unavailable {
+  padding: 16px;
+  border: 1px solid #9c522f;
+  border-radius: 12px;
+  background: #fff2e8;
+  color: #5c301b;
+  margin-bottom: 20px;
+  font-size: 14px;
+}
+.customer-card-page > main {
+  max-width: 640px;
+  padding-inline: 20px;
+}
+.customer-card-page .card-heading {
+  margin: 10px 0 24px;
+  text-align: center;
+}
+.customer-card-page .card-heading h1 {
+  font-size: clamp(24px, 5vw, 36px);
+  margin: 6px 0;
+}
+.customer-card-page .card-heading > p {
+  font-size: 14px;
+  margin: 0;
+}
+.membership-card.loyalty-card {
+  background: var(--member-bg);
+  color: var(--member-ink);
+  border-radius: 24px;
+  overflow: hidden;
+  box-shadow: 0 16px 45px #14271a12;
+  border: 1px solid #18251e12;
+}
+.membership-header {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: start;
+  gap: 20px;
+  padding: 26px 26px 12px;
+}
+.membership-merchant {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.membership-merchant > strong {
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.membership-logo {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  flex: 0 0 46px;
+}
+.membership-monogram {
+  border: 1px solid currentColor;
+  border-radius: 13px;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  display: grid;
+  place-items: center;
+  font-size: 23px;
+  font-weight: 700;
+}
+.membership-card [hidden] {
+  display: none !important;
+}
+.membership-customer {
+  text-align: end;
+  min-width: 0;
+}
+.membership-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  margin-bottom: 4px;
+  opacity: 0.8;
+}
+.membership-customer > strong {
+  display: block;
+  font-size: 17px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.membership-tagline {
+  font-size: 13px;
+  padding-inline: 26px;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.membership-art {
+  position: relative;
+  aspect-ratio: 1125 / 320;
+  overflow: hidden;
+  margin: 8px 0;
+}
+.membership-art > img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
+  max-width: none;
+}
+.membership-details {
+  padding: 0 26px;
+}
+.membership-benefit.card-data {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 12px 0 20px;
+  padding: 0;
+}
+.membership-tier {
+  padding: 6px 11px;
+  background: var(--tier-color);
+  color: var(--tier-ink);
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.membership-benefit > strong {
+  font-size: clamp(34px, 8vw, 46px);
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.membership-off {
+  font-size: 13px;
+}
+.membership-meter {
+  height: 8px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--member-ink) 13%, transparent);
+  overflow: hidden;
+}
+.membership-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--member-accent);
+}
+.membership-counts {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin-top: 12px;
+  line-height: 1.5;
+}
+.membership-counts > strong {
+  font-weight: 600;
+}
+[data-tier-progress] {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.designer-color-fields input[type='color'] {
+  height: 48px;
+  padding: 5px;
+  cursor: pointer;
+}
+.membership-remaining.preview-caption {
+  color: inherit;
+  font-size: 14px;
+  margin: 8px 0 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.membership-qr {
+  margin: 22px 26px 0;
+  padding: 22px 0 18px;
+  border-top: 1px solid color-mix(in srgb, var(--member-ink) 16%, transparent);
+  text-align: center;
+}
+.membership-qr-paper {
+  display: inline-block;
+  padding: 16px;
+  background: #fff;
+  border-radius: 14px;
+  line-height: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.membership-qr .customer-qr {
+  display: block;
+  width: 216px;
+  height: auto;
+  aspect-ratio: 1;
+  max-width: 100%;
+  object-fit: contain;
+}
+.membership-qr > p {
+  font-size: 11px;
+  margin: 10px 0 0;
+}
+.membership-actions {
+  padding: 20px 0;
+}
+.membership-actions .wallet-actions {
+  margin: 16px 0 0;
+}
+.membership-actions .qr-download-button {
+  margin: 0;
+}
+.membership-tiers {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.membership-tiers > summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 600;
+}
+.membership-tiers .tier-row {
+  font-size: 12px;
+}
+.designer-preview .membership-card {
+  margin: 0;
+}
+.designer-preview .membership-header {
+  gap: 12px;
+  padding: 20px 18px 10px;
+}
+.designer-preview .membership-details {
+  padding-inline: 18px;
+}
+.designer-preview .membership-qr {
+  margin-inline: 18px;
+}
+.designer-preview .membership-merchant > strong {
+  font-size: 13px;
+}
+.designer-preview .membership-customer > strong {
+  font-size: 14px;
+}
+.designer-preview .membership-benefit > strong {
+  font-size: 34px;
+}
+.designer-preview .membership-qr .customer-qr {
+  width: 168px;
+}
+.designer-preview .membership-counts {
+  font-size: 11px;
+}
+.designer-color-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-block: 20px;
+}
+.designer-hero-upload {
+  border-top: 1px solid #d9e0d8;
+  padding-top: 20px;
+  margin-top: 20px;
+}
+.designer-hero-upload input[type='file'] {
+  max-width: 100%;
+}
+@media (max-width: 650px) {
+  .membership-art {
+    aspect-ratio: 1125 / 280;
+  }
+}
+@media (max-width: 380px) {
+  .customer-card-page > main {
+    padding-inline: 12px;
+  }
+  .membership-header {
+    padding: 20px 18px 10px;
+    gap: 10px;
+  }
+  .membership-details {
+    padding-inline: 18px;
+  }
+  .membership-merchant {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .membership-customer > strong {
+    font-size: 15px;
+  }
+  .membership-qr {
+    margin-inline: 18px;
+  }
+  .membership-benefit.card-data {
+    gap: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .membership-meter > span {
+    transition: width 0.25s ease;
+  }
+}

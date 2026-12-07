@@ -1,0 +1,387 @@
+.enrollment-page {
+  background: #f5f7f2;
+  font-family: Inter, 'Segoe UI', Tahoma, Arial, sans-serif;
+}
+.enrollment-page > .site-header {
+  max-width: 920px;
+  height: 67px;
+  padding: 0 26px;
+}
+.enrollment-page .wordmark {
+  font-size: 21px;
+}
+.enrollment-page .brand-mark {
+  width: 31px;
+  height: 31px;
+  font-size: 25px;
+}
+.enrollment-page > main {
+  max-width: 820px;
+  padding: 25px 26px 5px;
+}
+.enrollment-page .enrollment-shell {
+  display: block;
+}
+.enrollment-page .restaurant-label {
+  margin: 0 0 19px;
+  font-size: 12px;
+  min-height: 29px;
+}
+.enrollment-page .restaurant-label .logo {
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+}
+.enrollment-page .restaurant-label > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.enrollment-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 34px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+.enrollment-page .eyebrow {
+  font-size: 8px;
+  letter-spacing: 1.5px;
+  color: #66826b;
+}
+.enrollment-page h1 {
+  font-family: inherit;
+  font-size: 31px;
+  font-weight: 650;
+  line-height: 1.18;
+  letter-spacing: -1px;
+  margin: 10px 0 11px;
+}
+.enrollment-page .intro {
+  font-size: 12px;
+  line-height: 1.6;
+  max-width: 280px;
+  margin: 0;
+  color: #758374;
+}
+.enrollment-page .enrollment-steps {
+  margin: 0;
+  gap: 15px;
+}
+.enrollment-page .enrollment-steps li {
+  gap: 10px;
+  align-items: center;
+}
+.enrollment-page .step-number {
+  height: 26px;
+  width: 26px;
+  font-size: 9px;
+  border-color: #dce5d6;
+  background: #f9fbf6;
+}
+.enrollment-page .enrollment-steps strong {
+  font-size: 11px;
+  color: #41543d;
+  font-weight: 600;
+}
+.enrollment-page .enrollment-steps p {
+  font-size: 10px;
+  line-height: 1.4;
+  margin-top: 2px;
+  color: #82907c;
+}
+.enrollment-page .enrollment-form {
+  padding: 24px 27px 20px;
+  margin: 0;
+  border-radius: 17px;
+  border: 1px solid #e1e9db;
+  box-shadow: 0 8px 30px #243e2310;
+}
+.enrollment-page .enrollment-form h2 {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+}
+.enrollment-page .enrollment-form > p {
+  margin: 5px 0 18px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.enrollment-page .enrollment-form label,
+.enrollment-page .enrollment-phone legend {
+  font-size: 11px;
+  font-weight: 600;
+  margin: 0 0 6px;
+  color: #50634a;
+}
+.enrollment-page .enrollment-form input,
+.enrollment-page .enrollment-form select {
+  height: 46px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid #dce5d5;
+  border-radius: 9px;
+  background: #fbfdf8;
+  color: #354b30;
+  font: inherit;
+  font-size: 16px;
+  padding: 9px 12px;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.enrollment-page .enrollment-form input:focus,
+.enrollment-page .enrollment-form select:focus {
+  outline: none;
+  border-color: #8da87b;
+  box-shadow: 0 0 0 3px #cfdfbf45;
+}
+.enrollment-page .enrollment-form input::placeholder {
+  color: #a0ac99;
+  font-size: 13px;
+}
+.enrollment-phone {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 16px 0 0;
+}
+.enrollment-phone-row {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 10px;
+}
+.enrollment-page .enrollment-form select {
+  padding-inline: 9px 3px;
+}
+.enrollment-page .primary-button {
+  min-height: 46px;
+  margin-top: 18px;
+  padding: 12px 16px;
+  font-size: 12px;
+  border-radius: 9px;
+  background: #2b573d;
+}
+.enrollment-page .primary-button:hover {
+  background: #214b32;
+}
+.enrollment-page .enrollment-form .returning {
+  margin: 11px 0 0 !important;
+  font-size: 10px !important;
+  line-height: 1.4;
+}
+.enrollment-privacy {
+  text-align: center;
+  max-width: 580px;
+  margin: 12px auto 0;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #809177;
+}
+.enrollment-page > footer {
+  padding: 11px 20px 16px;
+  font-size: 10px;
+}
+.enrollment-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  margin: -1px !important;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.enrollment-page .form-error {
+  margin: 0 0 15px;
+  font-size: 12px;
+}
+@media (max-width: 520px) {
+  .enrollment-page > .site-header {
+    height: 62px;
+    padding-inline: 20px;
+  }
+  .enrollment-page > main {
+    padding: 19px 20px 0;
+  }
+  .enrollment-page .restaurant-label {
+    margin-bottom: 14px;
+    font-size: 11px;
+  }
+  .enrollment-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 17px;
+    margin-bottom: 19px;
+    align-items: start;
+  }
+  .enrollment-page h1 {
+    font-size: 24px;
+    letter-spacing: -0.7px;
+    margin-top: 8px;
+    margin-bottom: 9px;
+  }
+  .enrollment-page .eyebrow {
+    font-size: 7px;
+    line-height: 1.5;
+    letter-spacing: 0.85px;
+  }
+  .enrollment-page .intro {
+    font-size: 10px;
+    line-height: 1.5;
+  }
+  .enrollment-page .enrollment-steps {
+    gap: 14px;
+    padding-top: 16px;
+  }
+  .enrollment-page .enrollment-steps li {
+    gap: 7px;
+  }
+  .enrollment-page .step-number {
+    height: 23px;
+    width: 23px;
+    font-size: 8px;
+  }
+  .enrollment-page .enrollment-steps strong {
+    font-size: 10px;
+    line-height: 1.4;
+    display: block;
+  }
+  .enrollment-page .enrollment-steps p {
+    display: none;
+  }
+  .enrollment-page .enrollment-form {
+    padding: 19px 18px 17px;
+    border-radius: 15px;
+  }
+  .enrollment-page .enrollment-form h2 {
+    font-size: 17px;
+  }
+  .enrollment-page .enrollment-form > p {
+    margin-bottom: 15px;
+    font-size: 10px;
+  }
+  .enrollment-phone-row {
+    grid-template-columns: 132px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .enrollment-page .enrollment-form select {
+    font-size: 16px;
+  }
+  .enrollment-page .enrollment-form input {
+    padding-inline: 10px;
+  }
+  .enrollment-page .enrollment-form .returning {
+    font-size: 9px !important;
+  }
+  .enrollment-privacy {
+    font-size: 9px;
+    margin-top: 10px;
+  }
+}
+@media (max-width: 350px) {
+  .enrollment-page > main {
+    padding-inline: 16px;
+  }
+  .enrollment-page h1 {
+    font-size: 21px;
+  }
+  .enrollment-hero {
+    gap: 12px;
+  }
+  .enrollment-page .enrollment-form {
+    padding-inline: 15px;
+  }
+}
+[dir='rtl'] .enrollment-page h1 {
+  font-family: inherit;
+  font-size: 29px;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+[dir='rtl'] .enrollment-page .eyebrow {
+  letter-spacing: 0;
+}
+@media (max-width: 520px) {
+  [dir='rtl'] .enrollment-page h1 {
+    font-size: 22px;
+    line-height: 1.4;
+  }
+}
+.enrollment-program {
+  grid-column: 1 / -1;
+  order: 3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-top: 1px solid #e1e9db;
+  padding-top: 12px;
+}
+.verification-panel {
+  max-width: 480px;
+  margin: 24px auto;
+}
+.verification-panel h1 {
+  font-size: 26px;
+}
+.verification-panel form {
+  margin-block: 18px;
+}
+.verification-panel button {
+  width: 100%;
+  white-space: normal;
+}
+.verification-panel #code {
+  letter-spacing: 0.35em;
+  font-size: 24px;
+  text-align: center;
+}
+.enrollment-heading {
+  order: 1;
+}
+.enrollment-steps {
+  order: 2;
+}
+.enrollment-form label[for='email'] {
+  display: block;
+  margin-top: 16px;
+}
+.enrollment-program h2 {
+  font-size: 18px;
+}
+.enrollment-program ul {
+  padding-inline-start: 20px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+@media (prefers-reduced-motion: reduce) {
+  .enrollment-page input,
+  .enrollment-page select,
+  .enrollment-page button {
+    transition: none !important;
+  }
+}
+
+.enrollment-wallet {
+  max-width: 580px;
+  margin: 24px auto;
+}
+.enrollment-wallet .merchant-logo {
+  max-width: 120px;
+  max-height: 80px;
+  object-fit: contain;
+}
+.enrollment-wallet .apple-wallet-badge {
+  display: inline-block;
+  padding: 8px;
+  margin-block: 8px;
+}
+.enrollment-wallet .apple-wallet-badge img {
+  height: 48px;
+  width: auto;
+  display: block;
+}
+.enrollment-wallet a {
+  max-width: 100%;
+  white-space: normal;
+}
