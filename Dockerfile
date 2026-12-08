@@ -13,7 +13,7 @@ COPY src ./src
 COPY public ./public
 COPY seed ./seed
 COPY scripts ./scripts
-RUN pnpm db:generate && pnpm build
+RUN pnpm db:generate && NODE_OPTIONS="--max-old-space-size=1024" pnpm build
 
 FROM build AS tools
 USER node
