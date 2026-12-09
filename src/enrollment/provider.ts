@@ -1,9 +1,18 @@
 import { z } from 'zod';
 import type { Config } from '../config.js';
+import {
+  maskedVerificationDestination,
+  newVerificationTrace,
+  verificationFailure,
+  type VerificationTrace,
+  type VerificationFailure,
+  type VerificationDiagnostics,
+} from './diagnostics.js';
 export type VerifyProblem =
   | 'UNAVAILABLE'
   | 'COUNTRY'
   | 'TRIAL'
+  | 'ACCOUNT_RESTRICTION'
   | 'DESTINATION'
   | 'THROTTLED'
   | 'EXPIRED'
@@ -14,14 +23,26 @@ export type VerifyProblem =
   | 'SEND_LIMIT'
   | 'CONFIGURATION';
 export class VerifyError extends Error {
-  constructor(readonly problem: VerifyProblem) {
+  constructor(
+    readonly problem: VerifyProblem,
+    readonly diagnostic?: VerificationFailure,
+  ) {
     super(`VERIFY_${problem}`);
   }
 }
 export interface VerificationProvider {
   readonly key: string;
-  send(phone: string, locale: 'en' | 'ar'): Promise<{ sid: string; createdAt: Date }>;
-  check(sid: string, phone: string, code: string): Promise<'approved' | 'incorrect'>;
+  send(
+    phone: string,
+    locale: 'en' | 'ar',
+    trace?: VerificationTrace,
+  ): Promise<{ sid: string; createdAt: Date }>;
+  check(
+    sid: string,
+    phone: string,
+    code: string,
+    trace?: VerificationTrace,
+  ): Promise<'approved' | 'incorrect'>;
 }
 const sid = z.string().regex(/^VE[0-9a-fA-F]{32}$/);
 const responseSchema = z.object({
@@ -36,6 +57,7 @@ const responseSchema = z.object({
 export function createTwilioVerify(
   config: Config,
   transport: typeof fetch = fetch,
+  diagnostics: VerificationDiagnostics = () => {},
 ): VerificationProvider | null {
   const {
     TWILIO_ACCOUNT_SID: account,
@@ -50,8 +72,26 @@ export function createTwilioVerify(
     !/^VA[0-9a-fA-F]{32}$/.test(service)
   )
     return null;
-  const request = async (path: string, body?: URLSearchParams) => {
-    if (config.NODE_ENV === 'test') throw new VerifyError('UNAVAILABLE');
+  const request = async (
+    path: string,
+    phone: string,
+    trace: VerificationTrace,
+    body?: URLSearchParams,
+  ) => {
+    trace = verificationFailure(trace);
+    const action: 'service_settings' | 'send' | 'check' =
+      path === '' ? 'service_settings' : path === '/Verifications' ? 'send' : 'check';
+    const base = {
+      event: 'otp_verification' as const,
+      action,
+      ...trace,
+      ...maskedVerificationDestination(phone),
+    };
+    if (config.NODE_ENV === 'test') {
+      diagnostics({ ...base, stage: 'local_rejected', category: 'TEST_MODE' });
+      throw new VerifyError('UNAVAILABLE', trace);
+    }
+    diagnostics({ ...base, stage: 'provider_request_started' });
     let response: Response;
     try {
       response = await transport(`https://verify.twilio.com/v2/Services/${service}${path}`, {
@@ -65,30 +105,45 @@ export function createTwilioVerify(
         signal: AbortSignal.timeout(10000),
       });
     } catch {
-      throw new VerifyError('UNKNOWN');
+      diagnostics({ ...base, stage: 'provider_network_error', category: 'TIMEOUT_OR_NETWORK' });
+      throw new VerifyError('UNKNOWN', trace);
     }
     let data: unknown;
     try {
       data = await response.json();
     } catch {
-      throw new VerifyError('UNKNOWN');
+      diagnostics({
+        ...base,
+        stage: 'provider_response',
+        httpStatus: response.status,
+        category: 'INVALID_JSON',
+      });
+      throw new VerifyError('UNKNOWN', { ...trace, httpStatus: response.status });
     }
+    const numericCode = z.object({ code: z.number().int().positive() }).safeParse(data);
+    const returnedSid = z.object({ sid }).safeParse(data);
+    const diagnostic: VerificationFailure = {
+      ...trace,
+      httpStatus: response.status,
+      ...(numericCode.success ? { twilioCode: numericCode.data.code } : {}),
+      ...(returnedSid.success ? { verificationSid: returnedSid.data.sid } : {}),
+    };
+    diagnostics({ ...base, ...diagnostic, stage: 'provider_response' });
     if (!response.ok) {
-      const code = z.object({ code: z.number() }).safeParse(data),
-        n = code.success ? code.data.code : 0;
-      if (n === 21608) throw new VerifyError('TRIAL');
-      if ([21408, 60410, 60412, 60238].includes(n)) throw new VerifyError('COUNTRY');
+      const n = diagnostic.twilioCode ?? 0;
+      if (n === 21608) throw new VerifyError('ACCOUNT_RESTRICTION', diagnostic);
+      if ([21408, 60410, 60412, 60238].includes(n)) throw new VerifyError('COUNTRY', diagnostic);
       if ([60205, 60223, 60006, 60008, 21211, 21610].includes(n))
-        throw new VerifyError('DESTINATION');
-      if (n === 60202) throw new VerifyError('ATTEMPTS');
-      if (n === 60203) throw new VerifyError('SEND_LIMIT');
+        throw new VerifyError('DESTINATION', diagnostic);
+      if (n === 60202) throw new VerifyError('ATTEMPTS', diagnostic);
+      if (n === 60203) throw new VerifyError('SEND_LIMIT', diagnostic);
       if (response.status === 429 || [60207, 60212, 60245].includes(n))
-        throw new VerifyError('THROTTLED');
+        throw new VerifyError('THROTTLED', diagnostic);
       if (response.status === 404 && path === '/VerificationCheck')
-        throw new VerifyError('EXPIRED');
+        throw new VerifyError('EXPIRED', diagnostic);
       if (response.status === 401 || response.status === 403 || n === 60217)
-        throw new VerifyError('CONFIGURATION');
-      throw new VerifyError(response.status >= 500 ? 'UNKNOWN' : 'UNAVAILABLE');
+        throw new VerifyError('CONFIGURATION', diagnostic);
+      throw new VerifyError(response.status >= 500 ? 'UNKNOWN' : 'UNAVAILABLE', diagnostic);
     }
     return data;
   };
@@ -106,7 +161,7 @@ export function createTwilioVerify(
   };
   return {
     key: `twilio:${account}:${service}`,
-    async send(phone, locale) {
+    async send(phone, locale, trace = newVerificationTrace()) {
       if (!configured) {
         const settings = z
           .object({
@@ -114,13 +169,15 @@ export function createTwilioVerify(
             account_sid: z.literal(account),
             code_length: z.literal(6),
           })
-          .safeParse(await request(''));
+          .safeParse(await request('', phone, trace));
         if (!settings.success) throw new VerifyError('CONFIGURATION');
         configured = true;
       }
       const v = parsed(
         await request(
           '/Verifications',
+          phone,
+          trace,
           new URLSearchParams({ To: phone, Channel: 'sms', Locale: locale, RiskCheck: 'enable' }),
         ),
         phone,
@@ -129,11 +186,13 @@ export function createTwilioVerify(
         throw new VerifyError('UNKNOWN');
       return { sid: v.sid, createdAt: new Date(v.date_created) };
     },
-    async check(verificationSid, phone, code) {
+    async check(verificationSid, phone, code, trace = newVerificationTrace()) {
       sid.parse(verificationSid);
       const v = parsed(
         await request(
           '/VerificationCheck',
+          phone,
+          trace,
           new URLSearchParams({ VerificationSid: verificationSid, Code: code }),
         ),
         phone,

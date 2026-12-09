@@ -19,6 +19,7 @@ export interface Challenge extends Document {
   operation: string;
   busyUntil: Date;
   problem?: VerifyProblem;
+  correlationId?: string;
 }
 export interface Approval extends Document {
   assurance?: 'TWILIO_VERIFY' | 'MOCK';

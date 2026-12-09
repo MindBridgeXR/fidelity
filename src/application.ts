@@ -210,7 +210,9 @@ export async function buildApp(options: {
     wallets,
     config,
     sessionSecret,
-    createEnrollmentVerification(db, config, options.verificationProvider),
+    createEnrollmentVerification(db, config, options.verificationProvider, (event) =>
+      logger.info(event, 'Enrollment verification'),
+    ),
   );
   cardRoutes(app, db, config, wallets, assets);
   appleWebService(app, db, wallets);

@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@prisma/client';
 import type { Config } from '../config.js';
+import {
+  maskedVerificationDestination,
+  newVerificationTrace,
+  verificationFailure,
+  type VerificationTrace,
+  type VerificationDiagnostics,
+} from './diagnostics.js';
 import { AppError } from '../errors.js';
 import { acquireTransactionLock } from '../db/mongo.js';
 import { lockRestaurantProgram } from '../db/programLocks.js';
@@ -19,14 +26,58 @@ import {
   finalizeVerifiedEnrollment,
 } from './service.js';
 export const verificationHash = (value: string) => createHash('sha256').update(value).digest('hex');
+interface OperationTrace extends VerificationTrace {
+  phone?: string;
+  providerInvoked: boolean;
+}
 export function createEnrollmentVerification(
   db: PrismaClient,
   config: Config,
   providerOverride?: VerificationProvider,
+  diagnostics: VerificationDiagnostics = () => {},
 ) {
   if (providerOverride && config.NODE_ENV !== 'test')
     throw new Error('VERIFY_TEST_PROVIDER_FORBIDDEN');
-  const provider = providerOverride ?? createTwilioVerify(config);
+  const provider = providerOverride ?? createTwilioVerify(config, fetch, diagnostics);
+  async function observed<T>(
+    action: 'send' | 'check',
+    task: (trace: OperationTrace) => Promise<T>,
+  ) {
+    const trace: OperationTrace = { ...newVerificationTrace(), providerInvoked: false };
+    try {
+      return await task(trace);
+    } catch (error) {
+      const diagnostic = verificationFailure(
+        trace,
+        error instanceof VerifyError ? error.diagnostic : undefined,
+      );
+      diagnostics({
+        event: 'otp_verification',
+        action,
+        stage: trace.providerInvoked ? 'operation_failed' : 'local_rejected',
+        ...maskedVerificationDestination(trace.phone),
+        ...diagnostic,
+        category:
+          error instanceof VerifyError
+            ? error.problem
+            : error instanceof AppError
+              ? error.code
+              : 'INTERNAL',
+      });
+      if (error instanceof VerifyError) throw new VerifyError(error.problem, diagnostic);
+      throw error;
+    }
+  }
+  function skipped(trace: OperationTrace, action: 'send' | 'check', category: string) {
+    diagnostics({
+      event: 'otp_verification',
+      action,
+      stage: 'local_skipped',
+      category,
+      correlationId: trace.correlationId,
+      ...maskedVerificationDestination(trace.phone),
+    });
+  }
   const countries = config.TWILIO_VERIFY_ALLOWED_COUNTRIES.split(',')
     .map((c) => c.trim().toUpperCase())
     .filter(Boolean);
@@ -38,6 +89,7 @@ export function createEnrollmentVerification(
     handle: string,
     fn: (tx: Prisma.TransactionClient, p: PendingEnrollment, now: Date) => Promise<T>,
     eligible = true,
+    trace?: OperationTrace,
   ) {
     const id = verificationHash(enrollmentHandleSchema.parse(handle));
     return db.$transaction(async (tx) => {
@@ -48,6 +100,7 @@ export function createEnrollmentVerification(
       const now = new Date(),
         s = enrollmentStore(tx),
         p = await s.pending.findOne({ _id: id, merchantId: merchant.id }, s.options);
+      if (trace && p) trace.phone = p.phoneE164;
       if (!p || p.expiresAt <= now) throw new AppError(410, 'ENROLLMENT_EXPIRED', 'invalidRequest');
       if (eligible) await enrollmentEligibility(tx, slug, now);
       return fn(tx, p, now);
@@ -103,54 +156,81 @@ export function createEnrollmentVerification(
     return c && ['SENDING', 'CHECKING'].includes(c.status) && c.busyUntil > now;
   }
   async function send(
+    trace: OperationTrace,
     slug: string,
     handle: string,
     ip: string,
     locale: 'en' | 'ar',
     initialOnly = false,
   ) {
-    const reserved = await locked(slug, handle, async (tx, p, now) => {
-      if (p.status === 'COMPLETED') return null;
-      if (!provider) throw new VerifyError('UNAVAILABLE');
-      if (!countryAllowed(p)) throw new VerifyError('COUNTRY');
-      const s = verificationStore(tx),
-        existing = await s.challenges.findOne({ _id: challengeId(p) }, s.options);
-      if (initialOnly && existing) return null; // Duplicate form POST never resends.
-      if (existing?.status === 'APPROVED') return null;
-      if (isBusy(existing, now)) throw new VerifyError('BUSY');
-      if (existing && existing.resendAt > now) throw new VerifyError('THROTTLED');
-      if ((p.sendAttempts ?? 0) >= 3) throw new VerifyError('SEND_LIMIT');
-      await limits(tx, p, ip, 'send', now);
-      const operation = randomUUID(),
-        record: Challenge = {
-          _id: challengeId(p),
-          pendingId: p._id,
-          generation: p.generation,
-          merchantId: p.merchantId,
-          phoneE164: p.phoneE164,
-          provider: provider.key,
-          status: 'SENDING',
-          createdAt: now,
-          expiresAt: p.expiresAt,
-          resendAt: new Date(now.getTime() + 60000),
-          failedChecks: existing?.failedChecks ?? 0,
-          operation,
-          busyUntil: new Date(now.getTime() + 30000),
-          ...(existing?.sid
-            ? { sid: existing.sid, providerExpiresAt: existing.providerExpiresAt }
-            : {}),
-        };
-      await s.challenges.replaceOne({ _id: record._id }, record, { ...s.options, upsert: true });
-      await enrollmentStore(tx).pending.updateOne(
-        { _id: p._id },
-        { $inc: { sendAttempts: 1 } },
-        s.options,
-      );
-      return record;
-    });
+    const reserved = await locked(
+      slug,
+      handle,
+      async (tx, p, now) => {
+        trace.phone = p.phoneE164;
+        if (p.status === 'COMPLETED') {
+          skipped(trace, 'send', 'COMPLETED');
+          return null;
+        }
+        if (!provider) throw new VerifyError('UNAVAILABLE');
+        if (!countryAllowed(p)) throw new VerifyError('COUNTRY');
+        const s = verificationStore(tx),
+          existing = await s.challenges.findOne({ _id: challengeId(p) }, s.options);
+        if (initialOnly && existing) {
+          skipped(trace, 'send', 'EXISTING_CHALLENGE');
+          return null;
+        } // Duplicate form POST never resends.
+        if (existing?.status === 'APPROVED') {
+          skipped(trace, 'send', 'APPROVAL_ALREADY_STORED');
+          return null;
+        }
+        if (isBusy(existing, now)) throw new VerifyError('BUSY');
+        if (existing && existing.resendAt > now) throw new VerifyError('THROTTLED');
+        if ((p.sendAttempts ?? 0) >= 3) throw new VerifyError('SEND_LIMIT');
+        await limits(tx, p, ip, 'send', now);
+        const operation = randomUUID(),
+          record: Challenge = {
+            _id: challengeId(p),
+            pendingId: p._id,
+            generation: p.generation,
+            merchantId: p.merchantId,
+            phoneE164: p.phoneE164,
+            provider: provider.key,
+            correlationId: trace.correlationId,
+            status: 'SENDING',
+            createdAt: now,
+            expiresAt: p.expiresAt,
+            resendAt: new Date(now.getTime() + 60000),
+            failedChecks: existing?.failedChecks ?? 0,
+            operation,
+            busyUntil: new Date(now.getTime() + 30000),
+            ...(existing?.sid
+              ? { sid: existing.sid, providerExpiresAt: existing.providerExpiresAt }
+              : {}),
+          };
+        await s.challenges.replaceOne({ _id: record._id }, record, { ...s.options, upsert: true });
+        await enrollmentStore(tx).pending.updateOne(
+          { _id: p._id },
+          { $inc: { sendAttempts: 1 } },
+          s.options,
+        );
+        return record;
+      },
+      true,
+      trace,
+    );
     if (!reserved) return;
     try {
-      const sent = await provider!.send(reserved.phoneE164, locale);
+      trace.providerInvoked = true;
+      if (providerOverride)
+        diagnostics({
+          event: 'otp_verification',
+          stage: 'mock_provider_invoked',
+          action: 'send',
+          correlationId: trace.correlationId,
+          ...maskedVerificationDestination(trace.phone),
+        });
+      const sent = await provider!.send(reserved.phoneE164, locale, trace);
       if (
         !sent.sid ||
         sent.sid.length > 200 ||
@@ -216,7 +296,7 @@ export function createEnrollmentVerification(
         },
         false,
       );
-      throw new VerifyError(problem);
+      throw new VerifyError(problem, error instanceof VerifyError ? error.diagnostic : undefined);
     }
   }
   async function finalize(slug: string, handle: string, c: Challenge) {
@@ -243,54 +323,87 @@ export function createEnrollmentVerification(
       },
     });
   }
-  async function check(slug: string, handle: string, ip: string, code: string) {
-    const reservation = await locked(slug, handle, async (tx, p, now) => {
-      if (p.status === 'COMPLETED') return { done: true as const };
-      const s = verificationStore(tx),
-        c = await s.challenges.findOne({ _id: challengeId(p) }, s.options);
-      if (!c) throw new VerifyError('EXPIRED');
-      if (c.status === 'APPROVED') return { done: false as const, c, approved: true };
-      if (!/^[0-9]{6}$/.test(code)) throw new VerifyError('INCORRECT');
-      if (!provider || c.provider !== provider.key) throw new VerifyError('UNAVAILABLE');
-      if (isBusy(c, now)) throw new VerifyError('BUSY');
-      if (c.status === 'UNKNOWN' || ['SENDING', 'CHECKING'].includes(c.status))
-        throw new VerifyError('UNKNOWN');
-      if (c.status !== 'SENT' || !c.sid || !c.providerExpiresAt || c.providerExpiresAt <= now)
-        throw new VerifyError('EXPIRED');
-      const key = receiptId(c);
-      await acquireTransactionLock(tx, `provider-check:${key}`);
-      const used = await s.approvals.findOne({ _id: key }, s.options);
-      if (used && (used.pendingId !== p._id || used.generation !== p.generation))
-        throw new VerifyError('EXPIRED');
-      const attempt = await s.attempts.findOne({ _id: key }, s.options);
-      if (attempt?.unknown) throw new VerifyError('UNKNOWN');
-      if ((attempt?.failedChecks ?? c.failedChecks) >= 5) throw new VerifyError('ATTEMPTS');
-      if (attempt && attempt.busyUntil > now) throw new VerifyError('BUSY');
-      await limits(tx, p, ip, 'check', now);
-      c.operation = randomUUID();
-      c.status = 'CHECKING';
-      c.busyUntil = new Date(now.getTime() + 30000);
-      await s.challenges.replaceOne({ _id: c._id }, c, s.options);
-      await s.attempts.updateOne(
-        { _id: key },
-        {
-          $set: { operation: c.operation, busyUntil: c.busyUntil, expiresAt: c.providerExpiresAt },
-          $setOnInsert: { failedChecks: 0, unknown: false },
-        },
-        { ...s.options, upsert: true },
-      );
-      return { done: false as const, c, approved: false };
-    });
+  async function check(
+    trace: OperationTrace,
+    slug: string,
+    handle: string,
+    ip: string,
+    code: string,
+  ) {
+    const reservation = await locked(
+      slug,
+      handle,
+      async (tx, p, now) => {
+        trace.phone = p.phoneE164;
+        if (p.status === 'COMPLETED') {
+          skipped(trace, 'check', 'COMPLETED');
+          return { done: true as const };
+        }
+        const s = verificationStore(tx),
+          c = await s.challenges.findOne({ _id: challengeId(p) }, s.options);
+        if (!c) throw new VerifyError('EXPIRED');
+        if (c.status === 'APPROVED') {
+          skipped(trace, 'check', 'APPROVAL_ALREADY_STORED');
+          return { done: false as const, c, approved: true };
+        }
+        if (!/^[0-9]{6}$/.test(code)) throw new VerifyError('INCORRECT');
+        if (!provider || c.provider !== provider.key) throw new VerifyError('UNAVAILABLE');
+        if (isBusy(c, now)) throw new VerifyError('BUSY');
+        if (c.status === 'UNKNOWN' || ['SENDING', 'CHECKING'].includes(c.status))
+          throw new VerifyError('UNKNOWN');
+        if (c.status !== 'SENT' || !c.sid || !c.providerExpiresAt || c.providerExpiresAt <= now)
+          throw new VerifyError('EXPIRED');
+        const key = receiptId(c);
+        await acquireTransactionLock(tx, `provider-check:${key}`);
+        const used = await s.approvals.findOne({ _id: key }, s.options);
+        if (used && (used.pendingId !== p._id || used.generation !== p.generation))
+          throw new VerifyError('EXPIRED');
+        const attempt = await s.attempts.findOne({ _id: key }, s.options);
+        if (attempt?.unknown) throw new VerifyError('UNKNOWN');
+        if ((attempt?.failedChecks ?? c.failedChecks) >= 5) throw new VerifyError('ATTEMPTS');
+        if (attempt && attempt.busyUntil > now) throw new VerifyError('BUSY');
+        await limits(tx, p, ip, 'check', now);
+        c.operation = randomUUID();
+        c.correlationId = trace.correlationId;
+        c.status = 'CHECKING';
+        c.busyUntil = new Date(now.getTime() + 30000);
+        await s.challenges.replaceOne({ _id: c._id }, c, s.options);
+        await s.attempts.updateOne(
+          { _id: key },
+          {
+            $set: {
+              operation: c.operation,
+              busyUntil: c.busyUntil,
+              expiresAt: c.providerExpiresAt,
+            },
+            $setOnInsert: { failedChecks: 0, unknown: false },
+          },
+          { ...s.options, upsert: true },
+        );
+        return { done: false as const, c, approved: false };
+      },
+      true,
+      trace,
+    );
     if (reservation.done) return;
     const c = reservation.c;
     if (reservation.approved) return finalize(slug, handle, c);
     let outcome: 'approved' | 'incorrect';
     try {
-      outcome = await provider!.check(c.sid!, c.phoneE164, code);
+      trace.providerInvoked = true;
+      if (providerOverride)
+        diagnostics({
+          event: 'otp_verification',
+          stage: 'mock_provider_invoked',
+          action: 'check',
+          correlationId: trace.correlationId,
+          ...maskedVerificationDestination(trace.phone),
+        });
+      outcome = await provider!.check(c.sid!, c.phoneE164, code, trace);
     } catch (error) {
       const problem = error instanceof VerifyError ? error.problem : 'UNKNOWN';
       await settle(problem);
-      throw new VerifyError(problem);
+      throw new VerifyError(problem, error instanceof VerifyError ? error.diagnostic : undefined);
     }
     if (outcome === 'incorrect') {
       await settle('INCORRECT');
@@ -416,6 +529,7 @@ export function createEnrollmentVerification(
         configured,
         allowed: countryAllowed(p),
         sent: Boolean(c?.sid),
+        ...(c?.correlationId ? { correlationId: c.correlationId } : {}),
         problem:
           c?.status === 'APPROVED'
             ? undefined
@@ -446,6 +560,13 @@ export function createEnrollmentVerification(
       await s.pending.updateOne({ _id: p._id }, { $set: { generation: randomUUID() } }, s.options);
     });
   }
-  return { send, check, state, changeNumber };
+  return {
+    send: (slug: string, handle: string, ip: string, locale: 'en' | 'ar', initialOnly = false) =>
+      observed('send', (trace) => send(trace, slug, handle, ip, locale, initialOnly)),
+    check: (slug: string, handle: string, ip: string, code: string) =>
+      observed('check', (trace) => check(trace, slug, handle, ip, code)),
+    state,
+    changeNumber,
+  };
 }
 export type EnrollmentVerification = ReturnType<typeof createEnrollmentVerification>;

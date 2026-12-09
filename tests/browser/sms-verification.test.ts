@@ -52,9 +52,12 @@ it('provides masked mobile/RTL verification, cooldown and change-number actions,
     provider.outcome = 'incorrect';
     await page.locator('#code').fill(syntheticCode());
     await Promise.all([
-      page.waitForURL('**/pending?lang=ar&notice=INCORRECT'),
+      page.waitForResponse(
+        (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/verify'),
+      ),
       page.locator('[data-verification-check] button').click(),
     ]);
+    await page.getByRole('alert').waitFor();
     expect(await page.locator('#code').inputValue()).toBe('');
     expect(await w.db.customer.count()).toBe(before);
     await Promise.all([

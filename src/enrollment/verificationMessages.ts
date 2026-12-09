@@ -14,8 +14,11 @@ export const verificationMessages = {
       'Sending a code does not complete enrollment. Your phone is verified only after the code is approved.',
     UNAVAILABLE: 'SMS verification is not available yet. Please try later.',
     COUNTRY: 'SMS verification is not approved for this destination. Contact the merchant.',
-    TRIAL:
-      'This Twilio trial account cannot send to this number yet. The account owner must approve the destination or upgrade.',
+    // TRIAL is retained only to display older stored failures without asserting account type.
+    TRIAL: 'The SMS provider restricted this request. Contact the platform for assistance.',
+    ACCOUNT_RESTRICTION:
+      'The SMS provider restricted this request. Contact the platform for assistance.',
+    reference: 'Support reference',
     DESTINATION: 'SMS is unavailable for this number. Check that it is a supported mobile number.',
     THROTTLED: 'Too many requests. Wait before requesting or checking another code.',
     EXPIRED:
@@ -43,8 +46,9 @@ export const verificationMessages = {
     notice: 'إرسال الرمز لا يُكمل التسجيل. يتم توثيق الهاتف فقط بعد اعتماد الرمز.',
     UNAVAILABLE: 'التحقق عبر الرسائل غير متاح بعد. حاول لاحقاً.',
     COUNTRY: 'التحقق عبر الرسائل غير معتمد لهذه الوجهة. تواصل مع التاجر.',
-    TRIAL:
-      'لا يمكن لحساب Twilio التجريبي الإرسال إلى هذا الرقم بعد. يجب اعتماد الوجهة أو ترقية الحساب.',
+    TRIAL: 'قيّد مزود الرسائل هذا الطلب. تواصل مع المنصة للمساعدة.',
+    ACCOUNT_RESTRICTION: 'قيّد مزود الرسائل هذا الطلب. تواصل مع المنصة للمساعدة.',
+    reference: 'مرجع الدعم',
     DESTINATION: 'الرسائل غير متاحة لهذا الرقم. تأكد من أنه رقم هاتف محمول مدعوم.',
     THROTTLED: 'طلبات كثيرة. انتظر قبل طلب رمز أو التحقق مجدداً.',
     EXPIRED: 'انتهت صلاحية الرمز أو لم يعد متاحاً. اطلب رمزاً جديداً إذا بقيت محاولات.',

@@ -13,6 +13,7 @@ import { enrollmentStore } from '../../src/enrollment/store.js';
 import { failNextMongoOperationForTests } from '../../src/db/mongo.js';
 import { FakeVerificationProvider, syntheticCode } from '../helpers/verification.js';
 import { buildApp } from '../../src/app.js';
+import type { VerificationDiagnostic } from '../../src/enrollment/diagnostics.js';
 let w: Awaited<ReturnType<typeof isolatedDatabase>>,
   f: Awaited<ReturnType<typeof seedCashierAcceptance>>;
 const slug = 'billing-demo-paid';
@@ -35,6 +36,50 @@ function config(extra: Record<string, string> = {}) {
     ...extra,
   });
 }
+it('diagnoses Tunisia local restrictions and reused failures without a second provider invocation', async () => {
+  const p = await pending('+21620123456'),
+    provider = new FakeVerificationProvider(),
+    events: VerificationDiagnostic[] = [];
+  const denied = createEnrollmentVerification(
+    w.db,
+    config({ TWILIO_VERIFY_ALLOWED_COUNTRIES: 'QA' }),
+    provider,
+    (e) => events.push(e),
+  );
+  await expect(denied.send(slug, p.handle, p.ip, 'en', true)).rejects.toMatchObject({
+    problem: 'COUNTRY',
+  });
+  expect(provider.sends).toBe(0);
+  expect(events.at(-1)).toMatchObject({
+    stage: 'local_rejected',
+    category: 'COUNTRY',
+    country: 'TN',
+    destination: '+216 •••• 56',
+  });
+  provider.sendError = 'ACCOUNT_RESTRICTION';
+  const allowed = createEnrollmentVerification(
+    w.db,
+    config({ TWILIO_VERIFY_ALLOWED_COUNTRIES: 'TN' }),
+    provider,
+    (e) => events.push(e),
+  );
+  await expect(allowed.send(slug, p.handle, p.ip, 'en', true)).rejects.toMatchObject({
+    problem: 'ACCOUNT_RESTRICTION',
+    diagnostic: { correlationId: expect.any(String) },
+  });
+  expect(provider.sends).toBe(1);
+  await allowed.send(slug, p.handle, p.ip, 'en', true);
+  expect(provider.sends).toBe(1);
+  expect(events.at(-1)).toMatchObject({
+    stage: 'local_skipped',
+    category: 'EXISTING_CHALLENGE',
+    country: 'TN',
+  });
+  expect((await allowed.state(slug, p.handle)).problem).toBe('ACCOUNT_RESTRICTION');
+  expect(events.some((e) => e.stage === 'provider_request_started')).toBe(false);
+  expect(events.some((e) => e.stage === 'mock_provider_invoked')).toBe(true);
+  expect(JSON.stringify(events).includes(p.phone)).toBe(false);
+});
 async function pending(phone = `+97455${String(++sequence).padStart(6, '0')}`, target = slug) {
   const handle = randomBytes(32).toString('base64url');
   await beginEnrollment(w.db, target, handle, {
@@ -338,6 +383,38 @@ it('uses CSRF/session-bound routes, ignores replacement identities and protects 
     const page = await app.inject({ url: `/join/${slug}/pending`, headers });
     expect(page.body).toContain('autocomplete="one-time-code"');
     expect(page.body).not.toContain(`+974${phone}`);
+    const injectedNotice = await app.inject({ url: `/join/${slug}/pending?notice=TRIAL`, headers });
+    expect(injectedNotice.body).not.toContain('provider restricted');
+    expect(injectedNotice.body).not.toContain('trial account');
+    const unsignedNotice = await app.inject({
+      url: `/join/${slug}/pending`,
+      headers: {
+        cookie: `${headers.cookie}; fidelity_verification_notice=${encodeURIComponent(JSON.stringify({ problem: 'TRIAL' }))}`,
+      },
+    });
+    expect(unsignedNotice.body).not.toContain('provider restricted');
+    provider.outcome = 'incorrect';
+    const incorrect = await app.inject({
+      method: 'POST',
+      url: `/join/${slug}/verify`,
+      headers,
+      payload: new URLSearchParams({ csrfToken: csrf, code: syntheticCode() }).toString(),
+    });
+    expect(incorrect.headers.location).toBe(`/join/${slug}/pending?lang=en`);
+    const errorNotice = incorrect.cookies.find(
+      (c) => c.name === 'fidelity_verification_notice' && c.value,
+    )!;
+    expect(errorNotice.httpOnly).toBe(true);
+    const trustedNotice = await app.inject({
+      url: `/join/${slug}/pending?notice=TRIAL`,
+      headers: {
+        cookie: `${headers.cookie}; ${errorNotice.name}=${errorNotice.value}`,
+      },
+    });
+    expect(trustedNotice.body).toContain('The code is incorrect');
+    expect(trustedNotice.body).toContain('Support reference');
+    expect(trustedNotice.body).not.toContain('provider restricted');
+    provider.outcome = 'approved';
     const forged = await app.inject({
       method: 'POST',
       url: `/join/${slug}/verify`,
@@ -350,7 +427,7 @@ it('uses CSRF/session-bound routes, ignores replacement identities and protects 
       }).toString(),
     });
     expect(forged.statusCode).toBe(403);
-    expect(provider.checks).toBe(0);
+    expect(provider.checks).toBe(1);
     const success = await app.inject({
       method: 'POST',
       url: `/join/${slug}/verify`,

@@ -39,9 +39,12 @@ In the Twilio Console:
   it never disables fraud protection or uses custom/hardcoded verification codes.
 - Keep supported English/Arabic Verify templates available. The adapter passes
   `Locale=en` or `Locale=ar`, based on the enrollment language.
-- Trial accounts may send only to permitted/verified trial destinations; approve
-  the owned test number or upgrade. Provider trial, destination, throttling, fraud
-  and configuration errors are shown as sanitized categories, not raw responses.
+- Do not infer account billing status from the UI. Twilio code 21608 is now shown
+  as an account/destination restriction, not proof of a trial account. Twilio's
+  current error documentation also lists upgraded accounts without an approved
+  primary compliance profile. Investigate that only when an actual provider
+  response reports 21608. No recipient preverification requirement is imposed by
+  Fidelity. See [OTP diagnosis](OTP_DIAGNOSTICS.md).
 
 Twilio's default code lifetime is **10 minutes**, and resending within that
 period can reuse the same code/verification SID. Match
@@ -176,3 +179,11 @@ Initial Apple issuance uses `GET /join/:slug/apple.pkpass` with the verified
 handoff session and durable genuine-provider evidence. Automated provider overrides
 are marked `MOCK` and cannot issue real passes. See
 [Apple Wallet setup](APPLE_WALLET_SETUP.md) for HTTPS configuration and iPhone testing.
+
+Verification errors now use a short-lived signed notice cookie bound to the
+merchant and pending browser session. URL `notice` parameters are ignored.
+Structured `otp_verification` events distinguish local rejection, reuse of pending
+state, settings lookups, actual Verify sends/checks and uncertain network failures.
+Only masked destinations, country, correlation IDs, HTTP status, numeric provider
+codes and verification SIDs are recorded. See [OTP diagnosis](OTP_DIAGNOSTICS.md)
+for the full message-source trace and deployment/inspection commands.

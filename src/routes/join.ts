@@ -27,6 +27,7 @@ import { verificationHash } from '../enrollment/verification.js';
 import { enrollmentStore } from '../enrollment/store.js';
 import { VerifyError } from '../enrollment/provider.js';
 import { verificationPage } from '../views/verification.js';
+import { readVerificationNotice } from '../enrollment/notice.js';
 
 export function joinRoutes(
   app: FastifyInstance,
@@ -38,6 +39,34 @@ export function joinRoutes(
 ) {
   const cookieName = 'fidelity_enrollment';
   const handoffCookie = 'fidelity_enrollment_handoff';
+  const noticeCookie = 'fidelity_verification_notice';
+  function verificationFailure(
+    reply: FastifyReply,
+    slug: string,
+    token: string,
+    lang: Language,
+    error: VerifyError,
+  ) {
+    reply.setCookie(
+      noticeCookie,
+      JSON.stringify({
+        slug,
+        session: verificationHash(token),
+        problem: error.problem,
+        correlationId: error.diagnostic?.correlationId,
+        expiresAt: Date.now() + 120000,
+      }),
+      {
+        path: `/join/${slug}`,
+        httpOnly: true,
+        sameSite: 'lax',
+        signed: true,
+        secure: config.NODE_ENV === 'production' || config.BASE_URL.startsWith('https:'),
+        maxAge: 120,
+      },
+    );
+    return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
+  }
   const csrf = (handle: string, slug: string) =>
     createHmac('sha256', secret).update(`enrollment:${slug}:${handle}`).digest('base64url');
   function handle(request: FastifyRequest) {
@@ -197,14 +226,14 @@ export function joinRoutes(
           phoneE164,
         });
         session(request, reply, slug);
-        let notice = '';
+        reply.clearCookie(noticeCookie, { path: `/join/${slug}` });
         try {
           await verification.send(slug, token, request.ip, lang, true);
         } catch (error) {
           if (!(error instanceof VerifyError)) throw error;
-          if (error.problem !== 'UNAVAILABLE') notice = `&notice=${error.problem}`;
+          return verificationFailure(reply, slug, token, lang, error);
         }
-        return reply.redirect(`/join/${slug}/pending?lang=${lang}${notice}`, 303);
+        return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
       } catch (error) {
         return unavailable(reply, lang, error);
       }
@@ -250,6 +279,7 @@ export function joinRoutes(
             .type('text/html')
             .send(errorPage(lang, enrollmentMessages[lang].csrf));
         try {
+          reply.clearCookie(noticeCookie, { path: `/join/${slug}` });
           if (action === 'change-number') {
             await verification.changeNumber(slug, token);
             reply.clearCookie(handoffCookie, { path: `/join/${slug}` });
@@ -269,10 +299,7 @@ export function joinRoutes(
           return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
         } catch (error) {
           if (error instanceof VerifyError)
-            return reply.redirect(
-              `/join/${slug}/pending?lang=${lang}&notice=${error.problem}`,
-              303,
-            );
+            return verificationFailure(reply, slug, token, lang, error);
           return unavailable(reply, lang, error);
         }
       },
@@ -296,7 +323,15 @@ export function joinRoutes(
             return complete(request, reply, slug, token, lang);
           if (stage === 'wallet' && pending.status !== 'COMPLETED')
             return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
-          if (stage === 'pending')
+          if (stage === 'pending') {
+            const cookie = request.cookies[noticeCookie];
+            const signed = cookie ? request.unsignCookie(cookie) : undefined;
+            const notice = readVerificationNotice(
+              signed?.valid ? signed.value : undefined,
+              slug,
+              verificationHash(token),
+            );
+            reply.clearCookie(noticeCookie, { path: `/join/${slug}` });
             return reply
               .type('text/html')
               .send(
@@ -306,9 +341,10 @@ export function joinRoutes(
                   lang,
                   csrf(token, slug),
                   await verification.state(slug, token),
-                  (request.query as { notice?: string }).notice,
+                  notice,
                 ),
               );
+          }
           const { customer } = await enrollmentWalletMembership(
             db,
             slug,
