@@ -470,7 +470,11 @@ it('uses CSRF/session-bound routes, ignores replacement identities and protects 
     const handoff = success.cookies.find((c) => c.name === 'fidelity_enrollment_handoff')!;
     expect(handoff.httpOnly).toBe(true);
     const absent = await app.inject({ url: `/join/${slug}/wallet`, headers });
-    expect(absent.statusCode).toBe(403);
+    // Only the browser with the completed server-side enrollment can renew its short handoff.
+    expect(absent.statusCode).toBe(303);
+    expect(absent.headers.location).toBe(`/join/${slug}/wallet?lang=en`);
+    expect((await app.inject({ url: `/join/${slug}/apple.pkpass`, headers })).statusCode).toBe(403);
+    expect((await app.inject(`/join/${slug}/wallet`)).statusCode).toBe(410);
     const authorized = await app.inject({
       url: `/join/${slug}/wallet`,
       headers: { cookie: `${headers.cookie}; ${handoff.name}=${handoff.value}` },
