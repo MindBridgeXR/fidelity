@@ -1,5 +1,6 @@
 import {
   MongoClient,
+  Binary,
   MongoServerError,
   type ClientSession,
   type Collection,
@@ -199,6 +200,7 @@ function normalizeValue(value: unknown): unknown {
 }
 
 function fromDocument(value: unknown): unknown {
+  if (value instanceof Binary) return Buffer.from(value.value());
   if (Array.isArray(value)) return value.map(fromDocument);
   if (!isRecord(value) || value instanceof Date || Buffer.isBuffer(value)) return value;
   const out: Record<string, unknown> = {};

@@ -22,6 +22,7 @@ export function enrollmentWalletPage(
     `<section class="form-panel enrollment-wallet">
     ${card.restaurant.logoUrl ? `<img class="merchant-logo" src="${e(card.restaurant.logoUrl)}" alt="${e(card.restaurant.name)}">` : ''}
     <p class="eyebrow">${e(card.restaurant.name)}</p><h1>${title}</h1><h2>${e(card.customerName)}</h2>
+    <p role="status">${ar ? 'تم توثيق رقم هاتفك. إذا انقطع الإجراء، يمكنك العودة من هذا المتصفح خلال سبعة أيام لإكمال إضافة بطاقتك.' : 'Your mobile number is verified. If interrupted, return in this browser within seven days to finish adding your card.'}</p>
     <p><strong>${e(model.rank.name)}</strong> · ${e(model.discountText)}</p>
     <p>${e(model.qualifyingText)}</p><p>${e(model.progressText)}</p>
     ${

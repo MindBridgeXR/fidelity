@@ -9,6 +9,7 @@ import {
   beginEnrollment,
   readPendingEnrollment,
   enrollmentHandleSchema,
+  verifiedEnrollmentLifetimeMs,
 } from '../enrollment/service.js';
 import { enrollmentMessages } from '../enrollment/messages.js';
 import { messages, resolveLanguage, type Language } from '../i18n/index.js';
@@ -80,7 +81,8 @@ export function joinRoutes(
       httpOnly: true,
       sameSite: 'lax',
       secure: config.NODE_ENV === 'production' || config.BASE_URL.startsWith('https:'),
-      maxAge: 15 * 60,
+      // Server records still expire unverified enrollment after 15 minutes.
+      maxAge: verifiedEnrollmentLifetimeMs / 1000,
     });
     return value;
   }
@@ -97,7 +99,10 @@ export function joinRoutes(
     const grant = createHmac('sha256', secret)
       .update(`handoff:${slug}:${token}:${p.generation}`)
       .digest('base64url');
-    const expires = p.handoffExpiresAt ?? new Date(Date.now() + 10 * 60 * 1000);
+    const expires =
+      p.handoffExpiresAt && p.handoffExpiresAt > new Date()
+        ? p.handoffExpiresAt
+        : new Date(Math.min(p.expiresAt.getTime(), Date.now() + 10 * 60 * 1000));
     if (expires <= new Date()) throw new AppError(410, 'ENROLLMENT_EXPIRED', 'invalidRequest');
     const s = enrollmentStore(db);
     await s.pending.updateOne(
@@ -141,6 +146,14 @@ export function joinRoutes(
       try {
         const eligible = await enrollmentEligibility(db, slug);
         const token = session(request, reply, slug);
+        try {
+          const pending = await readPendingEnrollment(db, slug, token);
+          if (pending.status === 'COMPLETED') return complete(request, reply, slug, token, lang);
+          const state = await verification.state(slug, token);
+          if (state.canResume) return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
+        } catch (error) {
+          if (!(error instanceof AppError) || error.code !== 'ENROLLMENT_EXPIRED') throw error;
+        }
         return reply.type('text/html').send(
           joinPage(eligible.merchant, lang, {
             program: eligible.program,
@@ -321,6 +334,11 @@ export function joinRoutes(
             { merchant } = await enrollmentEligibility(db, slug);
           if (stage === 'pending' && pending.status === 'COMPLETED')
             return complete(request, reply, slug, token, lang);
+          if (stage === 'pending' && (await verification.state(slug, token)).canResume) {
+            await verification.check(slug, token, request.ip, '');
+            wallets.wake();
+            return complete(request, reply, slug, token, lang);
+          }
           if (stage === 'wallet' && pending.status !== 'COMPLETED')
             return reply.redirect(`/join/${slug}/pending?lang=${lang}`, 303);
           if (stage === 'pending') {
@@ -345,6 +363,12 @@ export function joinRoutes(
                 ),
               );
           }
+          if (
+            !request.cookies[handoffCookie] ||
+            !pending.handoffExpiresAt ||
+            pending.handoffExpiresAt <= new Date()
+          )
+            return complete(request, reply, slug, token, lang);
           const { customer } = await enrollmentWalletMembership(
             db,
             slug,

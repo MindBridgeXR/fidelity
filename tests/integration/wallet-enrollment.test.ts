@@ -12,6 +12,10 @@ import { createEnrollmentVerification } from '../../src/enrollment/verification.
 import { enrollmentStore } from '../../src/enrollment/store.js';
 import { FakeVerificationProvider, syntheticCode } from '../helpers/verification.js';
 import type { Config } from '../../src/config.js';
+import { createAssetStore } from '../../src/render/assetStore.js';
+import { renderCardData, readCardData } from '../../src/render/card.js';
+import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 
 let w: Awaited<ReturnType<typeof isolatedDatabase>>;
 let certificates: ReturnType<typeof testCertificates>;
@@ -216,12 +220,84 @@ it('uses the real adapter approved-response boundary, protected download, stable
       { $set: { handoffExpiresAt: new Date(0) } },
     );
     expect((await download()).statusCode).toBe(403);
+    // The ten-minute download grant may expire while the verified browser can still resume.
+    const resumed = await app.inject({
+      url: `/join/${slug}`,
+      headers: { cookie: `fidelity_enrollment=${handle}` },
+    });
+    expect(resumed.statusCode).toBe(303);
+    expect(resumed.headers.location).toBe(`/join/${slug}/wallet?lang=en`);
+    expect(resumed.cookies.find((c) => c.name === 'fidelity_enrollment')?.maxAge).toBe(
+      7 * 24 * 60 * 60,
+    );
+    const renewed = resumed.cookies.find((c) => c.name === 'fidelity_enrollment_handoff')!;
+    const resumedCookie = `fidelity_enrollment=${handle}; ${renewed.name}=${renewed.value}`;
+    const recovered = await app.inject({
+      url: `/join/${slug}/apple.pkpass`,
+      headers: { cookie: resumedCookie },
+    });
+    expect(recovered.statusCode).toBe(200);
+    expect(unzipSync(recovered.rawPayload)['pass.json']).toEqual(files['pass.json']);
+    // Re-submission in the verified browser preserves progress and approval instead of sending SMS.
+    await beginEnrollment(w.db, slug, handle, {
+      name: 'Do not overwrite',
+      email: null,
+      phoneE164: phone,
+    });
+    expect((await readPendingEnrollment(w.db, slug, handle)).status).toBe('COMPLETED');
+    expect((await w.db.customer.findUniqueOrThrow({ where: { id: member.customerId } })).name).toBe(
+      'Private Wallet Test',
+    );
+    const retained = await readPendingEnrollment(w.db, slug, handle);
+    expect(retained.expiresAt.getTime() - retained.completedAt!.getTime()).toBeGreaterThan(
+      6 * 24 * 60 * 60 * 1000,
+    );
+    await enrollmentStore(w.db).pending.updateOne(
+      { _id: member._id },
+      { $set: { expiresAt: new Date(0) } },
+    );
+    expect(
+      (await app.inject({ url: `/join/${slug}/apple.pkpass`, headers: { cookie: resumedCookie } }))
+        .statusCode,
+    ).toBe(410);
     expect(checks).toBe(1);
     expect(await w.db.customer.count()).toBe(membershipCount);
   } finally {
     await app.close();
     vi.unstubAllGlobals();
   }
+}, 180000);
+
+it('restores binary artwork from Atlas after cache loss and signs the same private card', async () => {
+  const { handle } = await challenge(),
+    provider = new FakeVerificationProvider();
+  const config = configuration();
+  const verification = createEnrollmentVerification(w.db, config, provider);
+  await verification.send(slug, handle, '198.51.100.77', 'en');
+  await verification.check(slug, handle, '198.51.100.77', syntheticCode());
+  const member = await readPendingEnrollment(w.db, slug, handle);
+  const pass = await w.db.pass.findFirstOrThrow({ where: { customerId: member.customerId } });
+  const card = (await readCardData(w.db, pass.token))!;
+  const directory = join(w.cacheDir, 'cold-wallet');
+  const assets = createAssetStore(directory, w.db);
+  const rendered = await renderCardData(card, directory, assets);
+  const persisted = await w.db.storedAsset.findUniqueOrThrow({
+    where: { key: `strip:${rendered.stripHash}` },
+  });
+  expect(Buffer.isBuffer(persisted.content)).toBe(true);
+  await rm(directory, { recursive: true, force: true });
+  const cold = createAssetStore(directory, w.db);
+  const restored = await renderCardData(card, directory, cold);
+  const signed = await createAppleSigner(
+    certificates.credentials,
+    origin,
+    directory,
+    fetch,
+    cold,
+  ).sign(restored, { serial: pass.appleSerial, authenticationToken: pass.appleAuthToken });
+  expect(JSON.parse(Buffer.from(unzipSync(signed)['pass.json']!).toString()).serialNumber).toBe(
+    pass.appleSerial,
+  );
 }, 180000);
 
 it('never authorizes real issuance from mock approval, even when its provider key resembles Twilio', async () => {

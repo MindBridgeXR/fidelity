@@ -8,7 +8,10 @@ import { requireService } from '../billing/service.js';
 import { requirePublishedMerchantProgram } from '../programs/service.js';
 import { activateVerifiedMembership } from '../db/enroll.js';
 import { enrollmentStore, type PendingEnrollment } from './store.js';
+import { verificationStore } from './verificationStore.js';
 export const pendingLifetimeMs = 15 * 60 * 1000;
+// A verified browser may resume interrupted delivery; an unverified phone alone grants nothing.
+export const verifiedEnrollmentLifetimeMs = 7 * 24 * 60 * 60 * 1000;
 export const enrollmentHandleSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const digest = (handle: string) =>
   createHash('sha256').update(enrollmentHandleSchema.parse(handle)).digest('hex');
@@ -42,6 +45,25 @@ export async function beginEnrollment(
       existing = await s.pending.findOne({ _id: id }, s.options);
     if (existing && existing.merchantId !== merchant.id)
       throw new AppError(403, 'FORBIDDEN', 'forbidden');
+    if (existing && existing.expiresAt > now && existing.status === 'COMPLETED') {
+      if (existing.phoneE164 !== details.phoneE164)
+        throw new AppError(403, 'VERIFICATION_REQUIRED', 'walletVerificationRequired');
+      return;
+    }
+    if (existing && existing.expiresAt > now && existing.phoneE164 === details.phoneE164) {
+      const verified = verificationStore(tx);
+      const approval = await verified.approvals.findOne(
+        {
+          pendingId: id,
+          generation: existing.generation,
+          merchantId: merchant.id,
+          phoneE164: existing.phoneE164,
+          expiresAt: { $gt: now },
+        },
+        verified.options,
+      );
+      if (approval) return; // Submitted profile edits must not discard approved evidence.
+    }
     if (
       existing &&
       existing.expiresAt > now &&
@@ -129,7 +151,7 @@ export async function finalizeVerifiedEnrollment(
       !(evidence.verifiedAt instanceof Date) ||
       !Number.isFinite(evidence.verifiedAt.getTime()) ||
       evidence.verifiedAt > verifiedNow ||
-      verifiedNow.getTime() - evidence.verifiedAt.getTime() > pendingLifetimeMs
+      verifiedNow.getTime() - evidence.verifiedAt.getTime() > verifiedEnrollmentLifetimeMs
     )
       throw new AppError(403, 'VERIFICATION_REQUIRED', 'walletVerificationRequired');
     const customerId = await activateVerifiedMembership(tx, {
@@ -147,7 +169,7 @@ export async function finalizeVerifiedEnrollment(
           customerId,
           completedAt: now,
           ...(evidence.approvalId ? { verificationApprovalId: evidence.approvalId } : {}),
-          expiresAt: new Date(now.getTime() + pendingLifetimeMs),
+          expiresAt: new Date(evidence.verifiedAt.getTime() + verifiedEnrollmentLifetimeMs),
         },
       },
       s.options,

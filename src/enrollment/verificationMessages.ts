@@ -14,6 +14,8 @@ export const verificationMessages = {
       'Sending a code does not complete enrollment. Your phone is verified only after the code is approved.',
     UNAVAILABLE: 'SMS verification is not available yet. Please try later.',
     COUNTRY: 'SMS verification is not approved for this destination. Contact the merchant.',
+    FRAUD_BLOCK:
+      'The SMS provider temporarily blocked this number’s prefix for fraud protection. Wait up to 12 hours before trying again. Contact the platform if this continues.',
     // TRIAL is retained only to display older stored failures without asserting account type.
     TRIAL: 'The SMS provider restricted this request. Contact the platform for assistance.',
     ACCOUNT_RESTRICTION:
@@ -46,6 +48,8 @@ export const verificationMessages = {
     notice: 'إرسال الرمز لا يُكمل التسجيل. يتم توثيق الهاتف فقط بعد اعتماد الرمز.',
     UNAVAILABLE: 'التحقق عبر الرسائل غير متاح بعد. حاول لاحقاً.',
     COUNTRY: 'التحقق عبر الرسائل غير معتمد لهذه الوجهة. تواصل مع التاجر.',
+    FRAUD_BLOCK:
+      'حظر مزود الرسائل بادئة هذا الرقم مؤقتاً للحماية من الاحتيال. انتظر حتى 12 ساعة قبل المحاولة مجدداً. تواصل مع المنصة إذا استمر الحظر.',
     TRIAL: 'قيّد مزود الرسائل هذا الطلب. تواصل مع المنصة للمساعدة.',
     ACCOUNT_RESTRICTION: 'قيّد مزود الرسائل هذا الطلب. تواصل مع المنصة للمساعدة.',
     reference: 'مرجع الدعم',

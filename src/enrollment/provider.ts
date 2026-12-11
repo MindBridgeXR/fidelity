@@ -11,6 +11,7 @@ import {
 export type VerifyProblem =
   | 'UNAVAILABLE'
   | 'COUNTRY'
+  | 'FRAUD_BLOCK'
   | 'TRIAL'
   | 'ACCOUNT_RESTRICTION'
   | 'DESTINATION'
@@ -132,7 +133,8 @@ export function createTwilioVerify(
     if (!response.ok) {
       const n = diagnostic.twilioCode ?? 0;
       if (n === 21608) throw new VerifyError('ACCOUNT_RESTRICTION', diagnostic);
-      if ([21408, 60410, 60412, 60238].includes(n)) throw new VerifyError('COUNTRY', diagnostic);
+      if (n === 60410) throw new VerifyError('FRAUD_BLOCK', diagnostic);
+      if ([21408, 60412, 60238].includes(n)) throw new VerifyError('COUNTRY', diagnostic);
       if ([60205, 60223, 60006, 60008, 21211, 21610].includes(n))
         throw new VerifyError('DESTINATION', diagnostic);
       if (n === 60202) throw new VerifyError('ATTEMPTS', diagnostic);

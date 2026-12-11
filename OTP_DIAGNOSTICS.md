@@ -1,5 +1,36 @@
 # Tunisia OTP investigation
 
+## Follow-up: confirmed production failures (December 11, 2026)
+
+Sanitized production diagnostics established separate failures:
+
+- The earlier send returned HTTP 403 / Twilio **21608**. Later sends returned
+  201 and verification checks returned 200 after account compliance approval.
+- The subsequent Tunisia send returned HTTP 403 / Twilio **60410**. This is a
+  [temporary Fraud Guard prefix block](https://www.twilio.com/docs/api/errors/60410),
+  documented as 12 hours, not a disabled country. The adapter now renders the
+  distinct `FRAUD_BLOCK` category in English/Arabic. Do not disable Fraud Guard,
+  use `RiskCheck=disable`, clear local limits, or automatically retry SMS.
+- Apple downloads logged `APPLE_SIGN_FAILED`. Read-only reproduction isolated
+  `ERR_INVALID_ARG_TYPE` while restoring artwork from Atlas: the compatibility
+  adapter recursively flattened BSON `Binary`. It now returns a Buffer, preserving
+  stored artwork without migration. A private in-memory production signing check
+  using the binary conversion succeeded; no pass was published or customer changed.
+
+Verified enrollment recovery now lasts **seven days from provider approval**.
+The opaque HttpOnly enrollment cookie identifies the original browser and merchant;
+the matching pending record and provider approval remain in Atlas. Opening the
+merchant enrollment link resumes approved finalization or completed Wallet setup.
+Expired ten-minute Wallet handoffs can be renewed through that verified browser;
+direct downloads still require a current handoff and genuine Twilio evidence.
+Unverified enrollment still expires after 15 minutes; SMS limits/code expiry are
+unchanged. Mock evidence still cannot authorize real issuance.
+
+No data backfill is required. Already-expired/deleted pre-fix sessions cannot be
+recovered from a phone number alone. A new browser, cleared cookies, or expired
+seven-day recovery requires fresh OTP. Existing membership/profile/progress/pass
+identities are preserved when verification recovers the membership.
+
 ## Established findings and limits
 
 The supplied message does **not** establish that the production account is a

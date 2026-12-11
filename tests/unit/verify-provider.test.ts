@@ -57,7 +57,7 @@ it('blocks real adapter calls in test mode and keeps missing credentials unavail
 });
 it.each([
   [21608, 400, 'ACCOUNT_RESTRICTION'],
-  [60410, 403, 'COUNTRY'],
+  [60410, 403, 'FRAUD_BLOCK'],
   [60202, 429, 'ATTEMPTS'],
   [60203, 429, 'SEND_LIMIT'],
   [60212, 429, 'THROTTLED'],

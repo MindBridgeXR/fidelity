@@ -109,15 +109,26 @@ export async function createAppleUpdates(
         conditions,
       );
       if (validators.notModified) return { ...validators, buffer: undefined };
+      let generationStage: 'render' | 'sign' = 'render';
       try {
         const rendered = await renderCardData(snapshot.card, config.STRIP_CACHE_DIR, assets);
+        generationStage = 'sign';
         const buffer = await signer.sign(rendered, {
           serial: snapshot.identity.appleSerial,
           authenticationToken: snapshot.identity.appleAuthToken,
         });
         return { ...validators, buffer };
-      } catch {
-        logger.warn({ code: 'APPLE_SIGN_FAILED' }, 'Apple Wallet pass generation is unavailable');
+      } catch (error) {
+        const candidate = error instanceof Error && 'code' in error ? error.code : undefined;
+        const failureCode =
+          typeof candidate === 'string' &&
+          /^(ERR_INVALID_ARG_TYPE|ENOENT|EACCES|ETIMEDOUT)$/.test(candidate)
+            ? candidate
+            : undefined;
+        logger.warn(
+          { code: 'APPLE_SIGN_FAILED', generationStage, failureCode },
+          'Apple Wallet pass generation is unavailable',
+        );
         throw new AppError(503, 'APPLE_SIGN_FAILED', 'appleTryAgain');
       }
     },

@@ -24,6 +24,7 @@ import {
   enrollmentHandleSchema,
   enrollmentEligibility,
   finalizeVerifiedEnrollment,
+  verifiedEnrollmentLifetimeMs,
 } from './service.js';
 export const verificationHash = (value: string) => createHash('sha256').update(value).digest('hex');
 interface OperationTrace extends VerificationTrace {
@@ -316,7 +317,7 @@ export function createEnrollmentVerification(
         if (!a || a.consumedAt || a.expiresAt <= new Date()) return null;
         await s.approvals.updateOne(
           { _id: a._id, consumedAt: { $exists: false } },
-          { $set: { consumedAt: new Date(), expiresAt: new Date(Date.now() + 15 * 60 * 1000) } },
+          { $set: { consumedAt: new Date() } },
           s.options,
         );
         return { verifiedAt: a.verifiedAt, approvalId: a._id };
@@ -446,18 +447,30 @@ export function createEnrollmentVerification(
                   assurance: providerOverride ? 'MOCK' : 'TWILIO_VERIFY',
                   sid: c.sid!,
                   verifiedAt: now,
-                  expiresAt: p.expiresAt,
+                  expiresAt: new Date(now.getTime() + verifiedEnrollmentLifetimeMs),
                 },
                 s.options,
               );
             await s.challenges.updateOne(
               { _id: c._id, operation: c.operation },
-              { $set: { status: 'APPROVED', busyUntil: now } },
+              {
+                $set: {
+                  status: 'APPROVED',
+                  busyUntil: now,
+                  expiresAt: new Date(now.getTime() + verifiedEnrollmentLifetimeMs),
+                },
+              },
               s.options,
             );
             await s.attempts.updateOne(
               { _id: id, operation: c.operation },
               { $set: { busyUntil: now } },
+              s.options,
+            );
+            // Retain approved evidence even if membership finalization or Wallet delivery fails.
+            await enrollmentStore(tx).pending.updateOne(
+              { _id: p._id, generation: p.generation },
+              { $set: { expiresAt: new Date(now.getTime() + verifiedEnrollmentLifetimeMs) } },
               s.options,
             );
           },

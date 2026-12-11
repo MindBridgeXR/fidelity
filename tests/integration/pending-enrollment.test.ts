@@ -359,7 +359,8 @@ it('prepares atomic idempotent OTP completion with optional email and merchant-s
     url: `/join/${slug}/wallet`,
     headers: { cookie: `fidelity_enrollment=${a}` },
   });
-  expect(noHandoff.statusCode).toBe(403);
+  expect(noHandoff.statusCode).toBe(303);
+  expect(noHandoff.headers.location).toBe(`/join/${slug}/wallet?lang=en`);
   const grant = await app.inject({
     url: `/join/${slug}/pending`,
     headers: { cookie: `fidelity_enrollment=${a}` },

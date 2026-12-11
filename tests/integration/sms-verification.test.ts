@@ -279,7 +279,22 @@ it('persists approval while eligibility changes, then completes safely without a
     await w.db.restaurant.update({ where: { id: f.merchantId }, data: { status: 'ACTIVE' } });
   }
   expect((await v.state(slug, p.handle)).canResume).toBe(true);
-  await v.check(slug, p.handle, p.ip, '');
+  const approved = await readPendingEnrollment(w.db, slug, p.handle);
+  await beginEnrollment(w.db, slug, p.handle, {
+    name: 'Edited retry',
+    email: null,
+    phoneE164: p.phone,
+  });
+  expect((await readPendingEnrollment(w.db, slug, p.handle)).generation).toBe(approved.generation);
+  expect(approved.expiresAt.getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
+  // Simulate returning well after the old fifteen-minute window, without consuming another OTP.
+  await verificationStore(w.db).approvals.updateOne(
+    { pendingId: approved._id, generation: approved.generation },
+    { $set: { verifiedAt: new Date(Date.now() - 60 * 60 * 1000) } },
+  );
+  const restarted = createEnrollmentVerification(w.db, config(), provider);
+  await restarted.check(slug, p.handle, p.ip, '');
+  expect((await readPendingEnrollment(w.db, slug, p.handle)).status).toBe('COMPLETED');
   expect(provider.checks).toBe(1);
 });
 it('never reuses one provider approval for another pending enrollment or merchant', async () => {
