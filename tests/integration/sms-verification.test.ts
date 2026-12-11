@@ -297,6 +297,22 @@ it('persists approval while eligibility changes, then completes safely without a
   expect((await readPendingEnrollment(w.db, slug, p.handle)).status).toBe('COMPLETED');
   expect(provider.checks).toBe(1);
 });
+it('does not carry verified recovery lifetime into a changed, unverified phone challenge', async () => {
+  const p = await pending(),
+    provider = new FakeVerificationProvider();
+  const v = createEnrollmentVerification(w.db, config(), provider);
+  const record = await readPendingEnrollment(w.db, slug, p.handle);
+  await enrollmentStore(w.db).pending.updateOne(
+    { _id: record._id },
+    { $set: { expiresAt: new Date(Date.now() + 6 * 24 * 60 * 60 * 1000) } },
+  );
+  await v.changeNumber(slug, p.handle);
+  const changed = await readPendingEnrollment(w.db, slug, p.handle);
+  expect(changed.generation).not.toBe(record.generation);
+  expect(changed.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(15 * 60 * 1000);
+  expect(changed.status).toBe('PENDING');
+  expect(provider.sends).toBe(0);
+});
 it('never reuses one provider approval for another pending enrollment or merchant', async () => {
   const p = await pending(),
     provider = new FakeVerificationProvider(),

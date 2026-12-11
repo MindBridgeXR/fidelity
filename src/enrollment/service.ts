@@ -81,7 +81,7 @@ export async function beginEnrollment(
       createdAt: existing && existing.expiresAt > now ? existing.createdAt : now,
       expiresAt:
         existing && existing.expiresAt > now
-          ? existing.expiresAt
+          ? new Date(Math.min(existing.expiresAt.getTime(), now.getTime() + pendingLifetimeMs))
           : new Date(now.getTime() + pendingLifetimeMs),
       sendAttempts: existing && existing.expiresAt > now ? (existing.sendAttempts ?? 0) : 0,
       status: 'PENDING',

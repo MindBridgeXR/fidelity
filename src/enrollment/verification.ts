@@ -25,6 +25,7 @@ import {
   enrollmentEligibility,
   finalizeVerifiedEnrollment,
   verifiedEnrollmentLifetimeMs,
+  pendingLifetimeMs,
 } from './service.js';
 export const verificationHash = (value: string) => createHash('sha256').update(value).digest('hex');
 interface OperationTrace extends VerificationTrace {
@@ -567,10 +568,19 @@ export function createEnrollmentVerification(
     });
   }
   async function changeNumber(slug: string, handle: string) {
-    await locked(slug, handle, async (tx, p) => {
+    await locked(slug, handle, async (tx, p, now) => {
       if (p.status === 'COMPLETED') throw new VerifyError('EXPIRED');
       const s = enrollmentStore(tx);
-      await s.pending.updateOne({ _id: p._id }, { $set: { generation: randomUUID() } }, s.options);
+      await s.pending.updateOne(
+        { _id: p._id },
+        {
+          $set: {
+            generation: randomUUID(),
+            expiresAt: new Date(Math.min(p.expiresAt.getTime(), now.getTime() + pendingLifetimeMs)),
+          },
+        },
+        s.options,
+      );
     });
   }
   return {
