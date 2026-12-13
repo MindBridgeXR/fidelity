@@ -56,8 +56,11 @@ After deploying and verifying the changes:
    Do not report the site as already delisted or mark the registry's completion
    checkbox until the stated review requirements have actually been completed.
 4. Follow [Radix's unsuspension process](https://abuse.radix.website/unsuspension)
-   after Google's review, providing its outcome and case reference. The registry,
-   not application code or a new certificate, removes serverHold.
+   after actually completing the steps its current portal requests. Provide the
+   Google review reference and state accurately whether it is submitted, pending,
+   or approved; do not claim delisting while a review is pending. Ask Radix which
+   outcome it requires for reinstatement. The registry, not application code or
+   a new certificate, removes serverHold.
 5. Recheck public DNS, hostname-verified HTTPS, the Security Issues report and
    ordinary browser access. Changing public DNS records alone cannot clear a
    registry hold. Restore the existing canonical address; any future apex/`www`
