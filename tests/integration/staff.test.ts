@@ -139,8 +139,8 @@ describe('Phase 2 staff sessions and drink ledger', () => {
     post('confirm-drink', { token, idempotencyKey: key }, identity);
 
   it('requires a session for every staff operation, including malformed input', async () => {
-    expect((await app.inject('/')).headers.location).toBe('/staff/login?lang=en');
-    expect((await app.inject('/?lang=ar')).headers.location).toBe('/staff/login?lang=ar');
+    expect((await app.inject('/')).body).toContain('Fidelity — merchant loyalty cards');
+    expect((await app.inject('/?lang=ar')).body).toContain('Fidelity — بطاقات ولاء التجار');
     expect((await app.inject('/staff')).headers.location).toBe('/staff/login?lang=en');
     expect((await app.inject('/staff/scan')).headers.location).toBe('/staff/login?lang=en');
     for (const path of ['lookup', 'confirm-drink']) {

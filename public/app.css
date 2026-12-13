@@ -533,6 +533,33 @@ footer {
   color: #92998f;
   font-size: 11px;
 }
+.service-page {
+  max-width: 760px;
+  margin: 32px auto;
+  padding: 24px;
+  line-height: 1.7;
+}
+.service-page h1 {
+  font-size: clamp(2rem, 6vw, 3rem);
+}
+.service-page h2 {
+  margin-top: 28px;
+}
+.service-disclosure {
+  padding: 12px 16px;
+  margin: 16px 0;
+  border: 1px solid #d9dfd8;
+  border-radius: 12px;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.service-disclosure p {
+  margin: 4px 0;
+}
+.service-disclosure a,
+.service-page a {
+  text-decoration: underline;
+}
 .card-heading {
   text-align: center;
   margin-bottom: 35px;

@@ -9,6 +9,7 @@ import type { rewardSummary } from '../commerce/rewards.js';
 import { membershipPresentation } from '../cards/membership.js';
 import { membershipCard } from './membership.js';
 import type { Entitlement } from '../billing/domain.js';
+import { serviceDisclosure } from './service.js';
 
 export { contrastingText } from '../render/colors.js';
 
@@ -36,6 +37,7 @@ export function cardPage(card: CardView, lang: Language, wallet: CardWalletOptio
     `${t.cardTitle} · ${restaurant.name}`,
     lang,
     `
+    ${serviceDisclosure(lang, restaurant.name)}
     <section class="card-heading"><div class="eyebrow">${wallet.preview === 'google' ? t.googlePreview : wallet.preview === 'apple' ? t.applePreview : t.memberCard}</div><h1>${t.cardTitle}</h1></section>
     ${card.service && !card.service.available ? `<div class="service-unavailable" role="status"><p>${t.serviceUnavailable}</p><p>${t.walletServiceNotice}</p></div>` : ''}
     ${membershipCard(model, lang, { merchantName: programTitle(restaurant), customerName: card.customerName, tagline: restaurant.cardTagline, logoUrl: restaurant.logoUrl, artUrl: `/assets/strip/${card.stripHash}.png`, qrDataUrl: card.qrDataUrl, theme: restaurant.cardTheme, version: card.version, token: card.token })}

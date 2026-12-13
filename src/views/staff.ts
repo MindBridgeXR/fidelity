@@ -4,6 +4,7 @@ import { escapeHtml as e, page } from './html.js';
 import { icon } from './icons.js';
 import { languageSwitcher, workspacePage } from './workspace.js';
 import { cashierMessages } from '../cashier/messages.js';
+import { serviceDisclosure } from './service.js';
 
 export function loginPage(lang: Language, csrfToken: string, error?: string): string {
   const t = messages[lang];
@@ -12,7 +13,7 @@ export function loginPage(lang: Language, csrfToken: string, error?: string): st
     lang,
     `<div class="auth-layout"><section class="auth-story"><a href="/?lang=${lang}" class="workspace-brand"><span class="workspace-brand-mark">f.</span>${t.appName}<span class="brand-dot">●</span></a><div class="auth-story-content"><span class="section-kicker">${t.staffArea}</span><h1>${t.authHeadline}</h1><p>${t.authStory}</p><div class="auth-illustration" aria-hidden="true"><div class="illustration-card"><span>${icon('cup')}</span><div class="illustration-lines"><i></i><i></i></div><div class="illustration-stamps">${Array.from({ length: 8 }, (_, i) => `<i class="${i < 5 ? 'filled' : ''}">${icon('check')}</i>`).join('')}</div></div><span class="floating-check">${icon('check')}</span></div></div><small>${t.tagline}</small></section>
 <section class="auth-form-side"><div class="auth-language">${languageSwitcher(lang)}</div><div class="auth-form-card reveal"><span class="auth-icon">${icon('shield')}</span><h2>${t.loginTitle}</h2><p>${t.loginIntro}</p>
-${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
+${serviceDisclosure(lang)}${error ? `<p class="form-error" role="alert">${e(error)}</p>` : ''}
 <form action="/staff/login?lang=${lang}" method="post"><input type="hidden" name="csrfToken" value="${e(csrfToken)}">
 <label for="email">${t.email}</label><input id="email" name="email" type="email" dir="ltr" required maxlength="254" autocomplete="username" enterkeyhint="next">
 <label for="password">${t.password}</label><div class="password-field"><input id="password" name="password" type="password" required maxlength="200" autocomplete="current-password" enterkeyhint="go"><button id="toggle-password" type="button" class="icon-button" aria-label="${t.showPassword}" data-show="${t.showPassword}" data-hide="${t.hidePassword}">${icon('eye')}</button></div>

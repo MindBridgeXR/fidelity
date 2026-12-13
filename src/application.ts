@@ -35,6 +35,7 @@ import { createAssetStore } from './render/assetStore.js';
 import { pingMongo } from './db/mongo.js';
 import { createEnrollmentVerification } from './enrollment/verification.js';
 import type { VerificationProvider } from './enrollment/provider.js';
+import { publicServiceRoutes } from './routes/service.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -194,7 +195,8 @@ export async function buildApp(options: {
   app.get('/livez', async () => ({ status: 'ok' }));
   app.get('/readyz', ready);
   app.get('/healthz', ready);
-  for (const path of ['/', '/staff']) {
+  publicServiceRoutes(app);
+  for (const path of ['/staff']) {
     app.get(path, async (request, reply) => {
       const lang = resolveLanguage(
         pageQuerySchema.parse(request.query),

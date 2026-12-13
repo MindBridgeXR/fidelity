@@ -3,6 +3,7 @@ import { messages, type Language } from '../i18n/index.js';
 import { enrollmentMessages } from '../enrollment/messages.js';
 import type { ProgramRevision } from '../programs/service.js';
 import { escapeHtml as e, page } from './html.js';
+import { serviceDisclosure } from './service.js';
 import {
   countryForCode,
   defaultPhoneCountry,
@@ -45,7 +46,7 @@ ${options.program ? `<section class="enrollment-program" aria-label="${m.program
           `<li><span class="step-number" aria-hidden="true">${stepNumber.format(index + 1)}</span><div><strong>${title}</strong><p>${detail}</p></div></li>`,
       )
       .join('')}</ol></section>
-<section class="form-panel enrollment-form"><h2>${t.joinFormTitle}</h2><p>${m.intro}</p>
+<section class="form-panel enrollment-form"><h2>${t.joinFormTitle}</h2><p>${m.intro}</p>${serviceDisclosure(lang, restaurant.name)}
 ${options.error ? `<div class="form-error" id="form-error" role="alert">${e(options.error)}</div>` : ''}
 <form method="post" action="/join/${e(restaurant.slug)}?lang=${lang}">
 <input type="hidden" name="csrfToken" value="${e(options.csrfToken ?? '')}">

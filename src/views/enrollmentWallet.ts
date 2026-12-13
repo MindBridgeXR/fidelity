@@ -2,6 +2,7 @@ import type { CardData } from '../render/card.js';
 import type { Language } from '../i18n/index.js';
 import { membershipPresentation } from '../cards/membership.js';
 import { page, escapeHtml as e } from './html.js';
+import { serviceDisclosure } from './service.js';
 
 export function enrollmentWalletPage(
   card: CardData,
@@ -36,7 +37,7 @@ export function enrollmentWalletPage(
     }
     ${android ? `<p role="status">${ar ? 'Google Wallet غير متاح بعد. استخدم بطاقة الويب الخاصة بك.' : 'Google Wallet is not available yet. Use your web card.'}</p>` : ''}
     <a class="${android ? 'primary' : 'secondary'}-button" href="/card/${e(card.token)}?lang=${lang}">${ar ? 'عرض بطاقة الويب' : 'Open web card'}</a>
-  </section>`,
+  ${serviceDisclosure(lang, card.restaurant.name)}</section>`,
     { head: '<link rel="stylesheet" href="/assets/enrollment.css">' },
   );
 }

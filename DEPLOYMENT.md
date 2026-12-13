@@ -4,6 +4,84 @@ Target: `git@github.com:MindBridgeXR/fidelity.git`, served at
 `https://app.joinfidelity.site` on one Ubuntu 24.04 Lightsail instance.
 These are operator instructions; preparing this repository does not deploy it.
 
+## Domain suspension and Safe Browsing review
+
+Investigation on December 13, 2026 found `serverHold` in the Radix registry
+record for `joinfidelity.site`; Spaceship also displayed a suspension. The owner
+supplied Radix's reason: Google Safe Browsing / Social Engineering. Public DNS
+returned NXDOMAIN. The configured AWS nameserver still returned the existing
+application address. Neither the apex nor `www` had an A/CNAME record in that
+zone; the canonical application hostname is `app.joinfidelity.site`.
+
+Direct, hostname-verified HTTPS to the existing server returned 200 for health
+and readiness. The Let's Encrypt certificate covers `app.joinfidelity.site` and
+expires March 8, 2027. SSH host-key verification confirmed the same server as
+the earlier deployment. The application root filesystem was read-only, the
+release worktree was clean, and no changed application files or remote script
+tags were found in the inspected runtime. These are bounded checks, **not** a
+claim that every URL is harmless or that Google's classification is mistaken.
+
+The public root previously redirected straight to staff login. Enrollment and
+verification pages did not explicitly explain the merchant/platform relationship.
+The remediation adds a public service explanation at `/` and `/about`, a factual
+data-use explanation at `/privacy`, and platform/merchant disclosures beside
+customer and staff flows. Personal cards remain noindex and protected initial
+pass issuance still requires genuine approved verification. All visitors receive
+the same explanations; there is no bot-specific content, forced download, new
+domain, or warning bypass. No operator identity, support mailbox or certification
+has been invented. A real public operator/contact remains an owner-provided item.
+
+Google's exact flagged URL/content is still unconfirmed. The owner supplied only
+the domain name, not a Search Console sample URL. Google's
+[third-party service guidance](https://developers.google.com/search/docs/monitor-debug/security/social-engineering)
+explicitly calls for clear service branding and an explanation of its relationship
+to the merchant. This supports the clarity changes; it does not prove they caused
+the original listing or guarantee delisting.
+
+After deploying and verifying the changes:
+
+1. Inspect the domain property's **Security & Manual Actions → Security Issues**
+   in [Google Search Console](https://search.google.com/search-console). Address
+   every reported category/example URL. Verify no unauthorized property owners
+   were added. If no example is supplied, include that fact in the request.
+2. Request a security review describing the actual changes and tests. Google's
+   [review instructions](https://support.google.com/webmasters/answer/9044101)
+   are current; the old URL-removal link in the registry screenshot is not a
+   substitute for a Safe Browsing security review. If the classification is
+   believed to be erroneous after investigation, Google's official
+   [incorrect-warning report](https://www.google.com/safebrowsing/report_error/)
+   is linked from its social-engineering guidance.
+3. If serverHold prevents Google from fetching the corrected canonical site,
+   ask Spaceship/Radix for their supported process for enabling review access.
+   Do not report the site as already delisted or mark the registry's completion
+   checkbox until the stated review requirements have actually been completed.
+4. Follow [Radix's unsuspension process](https://abuse.radix.website/unsuspension)
+   after Google's review, providing its outcome and case reference. The registry,
+   not application code or a new certificate, removes serverHold.
+5. Recheck public DNS, hostname-verified HTTPS, the Security Issues report and
+   ordinary browser access. Changing public DNS records alone cannot clear a
+   registry hold. Restore the existing canonical address; any future apex/`www`
+   homepage also needs intentional DNS and HTTPS configuration rather than an
+   assumption that those names already serve the application.
+
+Review text to adapt **only after the changes are live and tested**:
+
+> This domain operates a merchant loyalty-card service. The canonical application
+> is https://app.joinfidelity.site. We replaced the anonymous root-to-login redirect
+> with a public service explanation, published a data-use explanation, and clearly
+> labeled staff sign-in and Fidelity's role on behalf of participating merchants.
+> Enrollment identifies the merchant and the purpose of SMS verification. Wallet
+> downloads are explicitly requested and require verified enrollment. We checked
+> public form destinations, scripts, redirects and deployed-file integrity, and
+> tested the updated routes. Please re-evaluate the Social Engineering listing;
+> if issues remain, please identify the affected URLs and content so we can
+> investigate them. Registry serverHold currently prevents normal DNS resolution;
+> please advise if that blocks your inspection of the corrected application.
+
+No Google review, registry appeal, declaration of completion, or support message
+is submitted by deploying this code. Those steps require the owner's access and
+authorization. Public suspension/review status must be checked separately.
+
 ## Architecture and prerequisites
 
 - One long-running `app` process serves HTTP and owns the existing continuous
