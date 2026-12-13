@@ -99,12 +99,19 @@ services:
     image: caddy:2-alpine
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:?Set PUBLIC_HOST}
+      SEARCH_CONSOLE_HOST: ${SEARCH_CONSOLE_HOST:-joinfidelity.site}
     ports:
       - '${HTTP_PORT:-80}:80'
       - '${HTTPS_PORT:-443}:443'
       - '${HTTPS_PORT:-443}:443/udp'
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - type: bind
+        source: ${SITE_VERIFICATION_DIR:-/etc/fidelity/site-verification}
+        target: /srv/site-verification
+        read_only: true
+        bind:
+          create_host_path: false
       - caddy_data:/data
       - caddy_config:/config
     networks: [edge]

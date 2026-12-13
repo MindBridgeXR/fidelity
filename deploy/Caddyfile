@@ -1,19 +1,40 @@
 {
-    log default {
-        format filter {
-            wrap json
-            fields {
-                request>uri delete
-                request>headers delete
-                request>remote_ip delete
-                request>remote_port delete
-                request>client_ip delete
-            }
-        }
-    }
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+			}
+		}
+	}
+}
+
+(search_console_verification) {
+	@google_verification path /googleaad1c1106bee994b.html
+	handle @google_verification {
+		root * /srv/site-verification
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
 }
 
 {$PUBLIC_HOST} {
-    encode zstd gzip
-    reverse_proxy app:3000
+	import search_console_verification
+	handle {
+		encode zstd gzip
+		reverse_proxy app:3000
+	}
+}
+
+# Serve the ownership proof directly on the requested apex, without redirecting it.
+# Other apex requests use the application's existing canonical HTTPS origin.
+http://{$SEARCH_CONSOLE_HOST}, https://{$SEARCH_CONSOLE_HOST} {
+	import search_console_verification
+	handle {
+		redir https://{$PUBLIC_HOST}{uri} 308
+	}
 }

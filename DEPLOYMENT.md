@@ -85,6 +85,47 @@ No Google review, registry appeal, declaration of completion, or support message
 is submitted by deploying this code. Those steps require the owner's access and
 authorization. Public suspension/review status must be checked separately.
 
+## Permanent Google Search Console HTML ownership proof
+
+Keep `googleaad1c1106bee994b.html` unchanged in Git and at
+`/etc/fidelity/site-verification/googleaad1c1106bee994b.html` on the host. This is a
+public ownership token, not a credential. The dedicated directory must contain
+only public verification files; it is mounted read-only into Caddy independently
+of the application image and its temporary cache. Do not remove it after Google
+verifies ownership. For initial installation from a reviewed checkout:
+
+```sh
+sudo install -d -m 0755 /etc/fidelity/site-verification
+sudo install -m 0644 googleaad1c1106bee994b.html /etc/fidelity/site-verification/googleaad1c1106bee994b.html
+```
+
+`SEARCH_CONSOLE_HOST=joinfidelity.site` selects the apex hostname. Set its public
+DNS A record to the instance's verified static IPv4 address (currently
+`100.56.47.201`). The registry's serverHold must also be removed before public
+DNS and ACME issuance can work. Uploading the file does not clear a Safe Browsing
+listing or a registry suspension. Once delegation/DNS is restored, Caddy obtains
+and renews the apex HTTPS certificate automatically, using persistent certificate
+storage. `BASE_URL` and all enrollment/Wallet identities remain on the existing
+canonical `https://app.joinfidelity.site` origin.
+
+The exact verification path is served directly, without login or redirect, at:
+
+- `https://joinfidelity.site/googleaad1c1106bee994b.html` (requested property)
+- `https://app.joinfidelity.site/googleaad1c1106bee994b.html` (app URL-prefix property)
+
+Other apex paths redirect to the canonical application. No directory listing or
+arbitrary host filesystem is exposed. The same public file is also available over
+apex HTTP; the requested HTTPS property still requires working HTTPS. Verify its
+response bytes against the original file and retain it during all future releases.
+
+For a proxy-only update, set `APP_IMAGE` to the existing application image and
+run the reviewed release's wrapper with `up -d --no-deps caddy`. Record that release
+in `/etc/fidelity/current-proxy-release`; leave `/etc/fidelity/current-release`
+unchanged when the application image did not change. When rolling back to code
+older than this verification setup, **roll back the app only** using the retained
+proxy configuration, rather than replacing Caddy with a pre-verification config.
+The persistent file alone cannot keep the URL available if its Caddy route is removed.
+
 ## Architecture and prerequisites
 
 - One long-running `app` process serves HTTP and owns the existing continuous
@@ -368,12 +409,14 @@ printf '%s\n' "$FIDELITY_PREVIOUS_RELEASE" | sudo tee /etc/fidelity/previous-rel
 sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
 curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/readyz
 printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
+printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-proxy-release > /dev/null
 ```
 
 For the first deployment, after the HTTPS health checks succeed, record it with:
 
 ```sh
 printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
+printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-proxy-release > /dev/null
 ```
 
 The previous-release record is saved before replacement so it also works when an
@@ -394,16 +437,18 @@ Pin its image digest separately if stricter Caddy version reproducibility is req
 ## 7. Roll back application code
 
 Set the previous SHA from the record (or an explicitly reviewed compatible release).
-Use its retained image and its own Compose/Caddy configuration; do not rebuild:
+Use its retained image with the current proxy configuration; do not rebuild or
+remove the permanent verification route by rolling Caddy back with the app:
 
 ```sh
 set -euo pipefail
 FIDELITY_RELEASE=$(sudo cat /etc/fidelity/previous-release)
-FIDELITY_RELEASE_DIR="/opt/fidelity/releases/$FIDELITY_RELEASE"
+FIDELITY_PROXY_RELEASE=$(sudo cat /etc/fidelity/current-proxy-release)
+FIDELITY_PROXY_DIR="/opt/fidelity/releases/$FIDELITY_PROXY_RELEASE"
 sudo docker image inspect "fidelity:$FIDELITY_RELEASE" --format '{{.Id}}'
-sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" config --quiet
-sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" run --rm --no-deps app node dist/ops/check-production.js
-sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
+sudo env APP_IMAGE="fidelity:$FIDELITY_RELEASE" bash "$FIDELITY_PROXY_DIR/deploy/compose.sh" config --quiet
+sudo env APP_IMAGE="fidelity:$FIDELITY_RELEASE" bash "$FIDELITY_PROXY_DIR/deploy/compose.sh" run --rm --no-deps -T --interactive=false app node dist/ops/check-production.js
+sudo env APP_IMAGE="fidelity:$FIDELITY_RELEASE" bash "$FIDELITY_PROXY_DIR/deploy/compose.sh" up -d --no-build --no-deps --wait app
 curl --fail --silent --show-error --output /dev/null https://app.joinfidelity.site/readyz
 printf '%s\n' "$FIDELITY_RELEASE" | sudo tee /etc/fidelity/current-release > /dev/null
 ```
