@@ -5,6 +5,8 @@ export const verificationMessages = {
     sent: 'Enter the six-digit code sent to',
     destination: 'Mobile number',
     code: 'Verification code',
+    codePurpose:
+      'This code verifies your mobile number for your loyalty membership with {merchant} on Fidelity. Enter only the SMS code you requested for this enrollment, not a code for another service.',
     verify: 'Verify mobile',
     resend: 'Resend code',
     wait: 'Resend available in {seconds} seconds',
@@ -40,6 +42,8 @@ export const verificationMessages = {
     sent: 'أدخل الرمز المكوّن من ستة أرقام المُرسل إلى',
     destination: 'رقم الهاتف',
     code: 'رمز التحقق',
+    codePurpose:
+      'يُستخدم هذا الرمز للتحقق من رقم هاتفك لعضوية الولاء لدى {merchant} على منصة Fidelity. أدخل فقط رمز الرسالة الذي طلبته لهذا التسجيل، وليس رمزاً لخدمة أخرى.',
     verify: 'التحقق من الهاتف',
     resend: 'إعادة إرسال الرمز',
     wait: 'إعادة الإرسال متاحة خلال {seconds} ثانية',
