@@ -70,7 +70,7 @@ const en = {
   backToCard: 'Back to your card',
   // Staff authentication and scanner
   staffArea: 'STAFF WORKSPACE',
-  loginTitle: 'Welcome back.',
+  loginTitle: 'Sign in to Fidelity',
   loginIntro: 'Sign in to look up cards and confirm drinks.',
   email: 'Email address',
   password: 'Password',
@@ -408,7 +408,7 @@ const ar: Messages = {
   backToCard: 'العودة إلى بطاقتك',
   // Staff authentication and scanner
   staffArea: 'مساحة الموظفين',
-  loginTitle: 'مرحباً بعودتك.',
+  loginTitle: 'تسجيل الدخول إلى Fidelity',
   loginIntro: 'سجّل الدخول للاطلاع على البطاقات وتأكيد المشروبات.',
   email: 'البريد الإلكتروني',
   password: 'كلمة المرور',

@@ -30,7 +30,7 @@ export function page(
 <title>${escapeHtml(title)} · ${t.appName}</title><link rel="icon" href="/assets/staff-icon-192.png"><link rel="stylesheet" href="/assets/app.css">${options.head ?? ''}${(options.scripts ?? []).map((src) => `<script src="${escapeHtml(src)}" defer></script>`).join('')}</head>
 <body${options.bodyClass ? ` class="${escapeHtml(options.bodyClass)}"` : ''}><header class="site-header"><a class="wordmark" href="/?lang=${lang}" aria-label="${platformIdentity}"><span class="brand-mark" aria-hidden="true">f.</span><span class="brand-identity"><span>${t.appName}</span><span class="brand-description">${lang === 'ar' ? 'منصة ولاء التجار' : 'Merchant loyalty platform'}</span></span></a>
 <nav aria-label="${t.language}"><a href="?lang=en" lang="en" ${lang === 'en' ? 'aria-current="true"' : ''}>EN</a><span aria-hidden="true">/</span><a href="?lang=ar" lang="ar" ${lang === 'ar' ? 'aria-current="true"' : ''}>العربية</a></nav></header>
-<main>${content}</main><footer>${t.tagline} · <a href="/about?lang=${lang}">${lang === 'ar' ? 'عن خدمة Fidelity' : 'About Fidelity'}</a> · <a href="/privacy?lang=${lang}">${lang === 'ar' ? 'كيفية استخدام بياناتك' : 'How your data is used'}</a></footer></body></html>`;
+<main>${content}</main><footer><span>Fidelity ${lang === 'ar' ? 'من' : 'by'} <a href="https://mindbridgexr.com/" dir="ltr">MindbridgeXR</a></span> · <a href="/about?lang=${lang}">${lang === 'ar' ? 'عن الخدمة' : 'About'}</a> · <a href="/privacy?lang=${lang}">${lang === 'ar' ? 'الخصوصية' : 'Privacy'}</a> · <a href="/contact?lang=${lang}">${lang === 'ar' ? 'تواصل معنا' : 'Contact'}</a></footer></body></html>`;
 }
 
 export function errorPage(lang: Language, message: string): string {

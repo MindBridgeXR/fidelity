@@ -114,8 +114,9 @@ The exact verification path is served directly, without login or redirect, at:
 - `https://app.joinfidelity.site/googleaad1c1106bee994b.html` (app URL-prefix property)
 
 Other apex paths redirect to the canonical application. No directory listing or
-arbitrary host filesystem is exposed. The same public file is also available over
-apex HTTP; the requested HTTPS property still requires working HTTPS. Verify its
+arbitrary host filesystem is exposed. HTTP requests on both hostnames, including
+the verification path, redirect to the canonical HTTPS application origin. The
+requested apex HTTPS property still requires working HTTPS. Verify its
 response bytes against the original file and retain it during all future releases.
 
 For a proxy-only update, set `APP_IMAGE` to the existing application image and

@@ -182,6 +182,11 @@
 .staff-app > footer {
   display: none;
 }
+.auth-page > footer {
+  display: block;
+  color: var(--muted);
+  padding: 24px;
+}
 .staff-app > main {
   max-width: none;
   padding: 0;

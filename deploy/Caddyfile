@@ -30,9 +30,13 @@
 	}
 }
 
-# Serve the ownership proof directly on the requested apex, without redirecting it.
-# Other apex requests use the application's existing canonical HTTPS origin.
-http://{$SEARCH_CONSOLE_HOST}, https://{$SEARCH_CONSOLE_HOST} {
+# All application HTTP requests preserve their path/query on the canonical HTTPS origin.
+http://{$PUBLIC_HOST}, http://{$SEARCH_CONSOLE_HOST} {
+	redir https://{$PUBLIC_HOST}{uri} 308
+}
+
+# Serve the ownership proof directly on the HTTPS apex, without redirecting it.
+https://{$SEARCH_CONSOLE_HOST} {
 	import search_console_verification
 	handle {
 		redir https://{$PUBLIC_HOST}{uri} 308

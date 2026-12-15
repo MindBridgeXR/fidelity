@@ -1,6 +1,15 @@
 import type { Language } from '../i18n/index.js';
 import { escapeHtml as e, page } from './html.js';
 
+export function contactPage(lang: Language) {
+  const ar = lang === 'ar';
+  return page(
+    ar ? 'تواصل معنا' : 'Contact',
+    lang,
+    `<article class="service-page"><h1>${ar ? 'تواصل معنا' : 'Contact'}</h1><h2>MindbridgeXR</h2><p>${ar ? 'Fidelity هي منصة ولاء التجار من MindbridgeXR. للاستفسارات المتعلقة بالمنصة، استخدم نموذج التواصل على موقع MindbridgeXR.' : 'Fidelity is a merchant loyalty platform by MindbridgeXR. For platform enquiries, use the contact form on the MindbridgeXR website.'}</p><p><a href="https://mindbridgexr.com/">${ar ? 'زيارة موقع MindbridgeXR للتواصل' : 'Visit MindbridgeXR to contact us'}</a></p><p>${ar ? 'للاستفسار عن مزايا العضوية أو الخصومات أو المشتريات، تواصل مع التاجر الظاهر على بطاقة الولاء أو صفحة التسجيل.' : 'For membership benefits, discounts, or purchases, contact the merchant shown on your loyalty card or enrollment page.'}</p></article>`,
+  );
+}
+
 export function serviceDisclosure(lang: Language, merchant?: string) {
   const ar = lang === 'ar';
   const explanation = merchant
