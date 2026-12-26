@@ -7,7 +7,9 @@ FROM base AS build
 RUN corepack enable && corepack prepare pnpm@10.18.3 --activate
 COPY package.json pnpm-lock.yaml ./
 COPY prisma/schema.prisma ./prisma/schema.prisma
-RUN pnpm install --frozen-lockfile
+# Keep dependency extraction from exhausting RAM on the small Lightsail host.
+RUN NODE_OPTIONS="--max-old-space-size=256" pnpm install --frozen-lockfile \
+    --network-concurrency=1 --child-concurrency=1
 COPY tsconfig*.json ./
 COPY src ./src
 COPY public ./public
