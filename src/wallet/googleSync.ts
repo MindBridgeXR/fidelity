@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { loadCard } from '../render/card.js';
 import { GoogleRequestError, type GoogleWalletClient } from './google.js';
 import { googlePayload, type LoyaltyClass } from './payload.js';
+import { requirePublishedMerchantProgram } from '../programs/service.js';
 import type { AssetStore } from '../render/assetStore.js';
 
 /** Remote upserts and per-card ordering, independent of provider setup and job scheduling. */
@@ -35,7 +36,9 @@ export function createGoogleSynchronizer(
           if (!(conflict instanceof GoogleRequestError) || conflict.status !== 409) throw conflict;
         }
       }
-      await client.patchClass(id, value);
+      const { reviewStatus: _review, ...updates } = value;
+      void _review;
+      await client.patchClass(id, updates);
       classes.set(id, fingerprint);
     })();
     classJobs.set(id, job);
@@ -46,16 +49,20 @@ export function createGoogleSynchronizer(
     }
   }
 
-  function sync(token: string): Promise<string> {
-    const previous = passJobs.get(token) ?? Promise.resolve('');
+  async function sync(token: string): Promise<string> {
+    const pass = await db.pass.findUnique({ where: { token }, include: { customer: true } });
+    if (!pass) throw new GoogleRequestError(404);
+    const queueKey = pass.customer.restaurantId;
+    const previous = passJobs.get(queueKey) ?? Promise.resolve('');
     const job = previous
       .catch(() => '')
       .then(async () => {
         // Read after earlier writes finish; an old retry must not replay an old snapshot.
         const card = await loadCard(db, token, cacheDir, assets);
         if (!card) throw new GoogleRequestError(404);
+        const published = await requirePublishedMerchantProgram(db, card.restaurant);
         const { loyaltyClass, loyaltyObject, objectId } = googlePayload(
-          card,
+          { ...card, restaurant: { ...card.restaurant, programName: published.name } },
           client.issuerId,
           baseUrl,
         );
@@ -76,9 +83,9 @@ export function createGoogleSynchronizer(
         }
         return objectId;
       });
-    passJobs.set(token, job);
+    passJobs.set(queueKey, job);
     const cleanup = () => {
-      if (passJobs.get(token) === job) passJobs.delete(token);
+      if (passJobs.get(queueKey) === job) passJobs.delete(queueKey);
     };
     void job.then(cleanup, cleanup);
     return job;

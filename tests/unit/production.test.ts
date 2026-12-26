@@ -35,6 +35,29 @@ it('accepts the intended HTTPS, single-proxy, Atlas-persistent real provider con
     WALLET_MOCK: false,
   });
 });
+it('requires file-mounted Google credentials only when the optional provider is enabled', () => {
+  const google = {
+    ...env(),
+    GOOGLE_WALLET_ENABLED: 'true',
+    GOOGLE_ISSUER_ID: '3388000000023264826',
+    GOOGLE_SERVICE_ACCOUNT_JSON_PATH: '/run/credentials/google-service-account.json',
+  };
+  expect(productionConfig(google).GOOGLE_ISSUER_ID).toBe('3388000000023264826');
+  expect(() => productionConfig({ ...google, GOOGLE_SERVICE_ACCOUNT_JSON_PATH: '' })).toThrow();
+  expect(() =>
+    productionConfig({ ...google, GOOGLE_SERVICE_ACCOUNT_JSON_PATH: 'relative.json' }),
+  ).toThrow();
+  expect(() =>
+    productionConfig({ ...google, GOOGLE_SERVICE_ACCOUNT_JSON: 'embedded-secret' }),
+  ).toThrow();
+  expect(
+    productionConfig({
+      ...google,
+      GOOGLE_WALLET_ENABLED: 'false',
+      GOOGLE_SERVICE_ACCOUNT_JSON_PATH: '',
+    }).GOOGLE_WALLET_ENABLED,
+  ).toBe(false);
+});
 it('rejects unsafe deployment and incomplete real-provider configuration before startup', () => {
   for (const replacement of [
     { BASE_URL: 'http://app.joinfidelity.site' },

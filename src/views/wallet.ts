@@ -16,9 +16,10 @@ export function walletPanel(token: string, lang: Language, options: CardWalletOp
     return `<div class="wallet-actions"><p class="wallet-mock-note" role="status">${t.walletMockNotice}</p><a class="secondary-button wallet-link" href="/card/${e(token)}?lang=${lang}">${t.backToCard}</a></div>`;
   const ios = /iPhone|iPad|iPod|Macintosh.*Mobile/i.test(options.userAgent ?? '');
   const android = /Android/i.test(options.userAgent ?? '');
-  const google = !ios
-    ? `<a id="google-wallet" class="wallet-link google-wallet-link" href="/card/${e(token)}/google?lang=${lang}">${options.googleMode === 'mock' ? t.googlePreview : t.addGoogleWallet}</a>`
-    : '';
+  const google =
+    !ios && options.googleMode !== 'unavailable'
+      ? `<a id="google-wallet" class="wallet-link google-wallet-link" href="${options.googleMode === 'mock' ? `/card/${e(token)}/google?lang=${lang}` : `/join/${e(options.merchantSlug ?? '')}?lang=${lang}`}">${options.googleMode === 'mock' ? t.googlePreview : t.addGoogleWallet}</a>`
+      : '';
   const apple = !android
     ? `<a id="apple-wallet" class="wallet-link secondary-button" href="${options.appleMode === 'mock' ? `/card/${e(token)}/apple.pkpass?lang=${lang}` : `/join/${e(options.merchantSlug ?? '')}?lang=${lang}`}">${options.appleMode === 'mock' ? t.applePreview : t.addAppleWallet}</a>`
     : '';

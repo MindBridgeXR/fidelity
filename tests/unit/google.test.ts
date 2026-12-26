@@ -93,13 +93,13 @@ const card: RenderedCard = {
 };
 
 describe('Google Wallet payload and JWT', () => {
-  it('uses a per-restaurant/tier class for color and the exact opaque QR token', () => {
+  it('uses a merchant/program class and the exact existing opaque QR token', () => {
     const result = googlePayload(card, '123', 'https://loyalty.example');
-    expect(result.classId).toBe('123.fidelity_restaurant-1_10');
+    expect(result.classId).toMatch(/^123\.fidelity_[a-f0-9]{64}$/);
     expect(result.loyaltyClass).toMatchObject({
       reviewStatus: 'UNDER_REVIEW',
       hexBackgroundColor: '#F5F2EA',
-      rewardsTier: 'Bronze',
+      issuerName: 'Fidelity by MindbridgeXR',
     });
     expect(result.loyaltyObject).toMatchObject({
       id: '123.opaque-object-id',
@@ -111,10 +111,10 @@ describe('Google Wallet payload and JWT', () => {
     });
     expect(result.loyaltyObject).not.toHaveProperty('hexBackgroundColor');
     expect(result.loyaltyObject.heroImage?.sourceUri?.uri).toBe(
-      `https://loyalty.example/assets/strip/${card.stripHash}.png`,
+      `https://loyalty.example/assets/google/merchants/restaurant-1/hero.png?v=0`,
     );
     expect(result.loyaltyClass.programLogo?.sourceUri?.uri).toBe(
-      'https://loyalty.example/assets/wallet-logo.png',
+      'https://loyalty.example/assets/google/merchants/restaurant-1/logo.png?v=0',
     );
     expect(
       result.loyaltyObject.textModulesData?.find((entry) => entry.id === 'discount'),
@@ -138,8 +138,10 @@ describe('Google Wallet payload and JWT', () => {
       'https://loyalty.example',
     );
     expect(after.objectId).toBe(before.objectId);
-    expect(after.classId).not.toBe(before.classId);
-    expect(after.loyaltyClass.programLogo?.sourceUri?.uri).toBe('https://images.example/logo.png');
+    expect(after.classId).toBe(before.classId);
+    expect(after.loyaltyClass.programLogo?.sourceUri?.uri).toBe(
+      'https://loyalty.example/assets/google/merchants/restaurant-1/logo.png?v=0',
+    );
     expect(after.loyaltyClass.hexBackgroundColor).toBe('#F5F2EA');
   });
   it('uses published program branding and public URLs for uploaded logos', () => {
@@ -156,10 +158,10 @@ describe('Google Wallet payload and JWT', () => {
       '123',
       'https://loyalty.example',
     );
-    expect(result.loyaltyClass.programName).toBe('Tea Club');
-    expect(result.loyaltyClass.issuerName).toBe(card.restaurant.name);
+    expect(result.loyaltyClass.programName).toContain('Tea Club');
+    expect(result.loyaltyClass.issuerName).toBe('Fidelity by MindbridgeXR');
     expect(result.loyaltyClass.programLogo?.sourceUri?.uri).toBe(
-      `https://loyalty.example/assets/logos/${'b'.repeat(64)}.png`,
+      'https://loyalty.example/assets/google/merchants/restaurant-1/logo.png?v=0',
     );
     expect(
       result.loyaltyObject.textModulesData?.find((field) => field.id === 'program')?.body,
@@ -195,6 +197,34 @@ describe('Google Wallet payload and JWT', () => {
     expect(link).not.toContain(card.token);
     expect(link).not.toContain(card.customerName);
     expect(link).not.toContain('PRIVATE KEY');
+  });
+  it('keeps shared-program merchant classes distinct and marks revoked memberships inactive', () => {
+    const first = googlePayload(
+      { ...card, restaurant: { ...card.restaurant, activeTierProgramId: 'shared-program' } },
+      '3388000000023264826',
+      'https://app.joinfidelity.site',
+    );
+    const other = googlePayload(
+      {
+        ...card,
+        restaurant: {
+          ...card.restaurant,
+          id: 'another-merchant',
+          activeTierProgramId: 'shared-program',
+        },
+      },
+      '3388000000023264826',
+      'https://app.joinfidelity.site',
+    );
+    expect(first.classId).not.toBe(other.classId);
+    expect(first.objectId).toBe('3388000000023264826.opaque-object-id');
+    expect(
+      googlePayload({ ...card, membershipVerified: false }, '123', 'https://app.joinfidelity.site')
+        .loyaltyObject.state,
+    ).toBe('INACTIVE');
+    expect(first.loyaltyObject.textModulesData?.find((f) => f.id === 'progress')?.body).toBe(
+      'Highest tier reached',
+    );
   });
   it('rejects invalid keys and non-public/non-origin wallet URLs', () => {
     expect(() =>
@@ -264,7 +294,8 @@ describe('Google REST adapter', () => {
   const config = () =>
     loadConfig({
       MONGODB_URI: 'mongodb://localhost:27017/test?replicaSet=rs0',
-      BASE_URL: 'https://loyalty.example',
+      BASE_URL: 'https://wallet.fidelity-demo.com',
+      GOOGLE_WALLET_ENABLED: 'true',
       GOOGLE_ISSUER_ID: '123',
       GOOGLE_SERVICE_ACCOUNT_JSON_PATH: path,
       WALLET_MOCK: 'false',
@@ -275,6 +306,17 @@ describe('Google REST adapter', () => {
         loadConfig({ MONGODB_URI: 'mongodb://localhost:27017/test?replicaSet=rs0' }),
       ),
     ).toBeNull();
+    expect(sdk.constructor).not.toHaveBeenCalled();
+  });
+  it('ignores invalid Google files when disabled and preserves the long issuer as a string', async () => {
+    const disabled = {
+      ...config(),
+      GOOGLE_WALLET_ENABLED: false,
+      GOOGLE_SERVICE_ACCOUNT_JSON_PATH: '/missing/private.json',
+      GOOGLE_ISSUER_ID: '3388000000023264826',
+    };
+    expect(disabled.GOOGLE_ISSUER_ID).toBe('3388000000023264826');
+    expect(await createGoogleClient(disabled)).toBeNull();
     expect(sdk.constructor).not.toHaveBeenCalled();
   });
   it('uses the issuer OAuth scope, correct resource methods, and bounded requests', async () => {
@@ -297,13 +339,14 @@ describe('Google REST adapter', () => {
     );
     expect(client.saveUrl('123.object')).toMatch(/^https:\/\/pay.google.com\/gp\/v\/save\//);
   });
-  it('accepts an inline service-account secret for serverless deployment', async () => {
-    const client = await createGoogleClient({
-      ...config(),
-      GOOGLE_SERVICE_ACCOUNT_JSON_PATH: undefined,
-      GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify(credentials),
-    });
-    expect(client?.saveUrl('123.object')).toMatch(/^https:\/\/pay.google.com\/gp\/v\/save\//);
+  it('requires a private credentials file instead of an inline secret', async () => {
+    await expect(
+      createGoogleClient({
+        ...config(),
+        GOOGLE_SERVICE_ACCOUNT_JSON_PATH: undefined,
+        GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify(credentials),
+      }),
+    ).rejects.toThrow('GOOGLE_CONFIGURATION_INVALID');
   });
   it('strips SDK request bodies, URLs and credentials from thrown errors', async () => {
     sdk.patchObject.mockRejectedValueOnce({

@@ -1,4 +1,5 @@
 import { loadAppleCredentials } from '../wallet/apple.js';
+import { loadGoogleCredentials } from '../wallet/google.js';
 import { productionConfig } from './production-config.js';
 
 try {
@@ -6,6 +7,7 @@ try {
   const config = productionConfig(process.env);
   const credentials = await loadAppleCredentials(config);
   if (!credentials) throw new Error('SIGNING_CREDENTIALS_REQUIRED');
+  if (config.GOOGLE_WALLET_ENABLED) await loadGoogleCredentials(config);
   // Loader reads the configured files and verifies dates, identifiers, key match and WWDR signature.
   console.info(
     JSON.stringify({
@@ -13,6 +15,7 @@ try {
       runtimeUid: process.getuid?.(),
       signingFilesReadable: true,
       signingCredentialsValid: true,
+      googleConfiguration: config.GOOGLE_WALLET_ENABLED ? 'valid' : 'disabled',
       persistentAssets: 'Atlas',
       walletWorker: 'continuous in backend',
       networkContacted: false,
@@ -21,7 +24,7 @@ try {
 } catch {
   // Never log native file/crypto errors, environment values or credential contents.
   console.error(
-    'Production preflight failed. Check private configuration, non-root credential access, certificate validity and HTTPS origin. No database or provider was contacted.',
+    'Production preflight failed. Check private configuration, non-root Apple/Google credential access, certificate validity and HTTPS origin. No database or provider was contacted.',
   );
   process.exitCode = 1;
 }

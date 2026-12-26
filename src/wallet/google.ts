@@ -5,7 +5,7 @@ import { walletobjects_v1 } from 'googleapis/build/src/apis/walletobjects/v1.js'
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { LoyaltyClass, LoyaltyObject } from './payload.js';
-import { publicWalletOrigin } from './origin.js';
+import { publicWalletOrigin, issuanceOrigin } from './origin.js';
 export { publicWalletOrigin } from './origin.js';
 
 export interface GoogleWalletClient {
@@ -75,19 +75,9 @@ export function saveLinkSigner(credentials: unknown, baseUrl: string) {
 }
 
 export async function createGoogleClient(config: Config): Promise<GoogleWalletClient | null> {
-  if (
-    !config.GOOGLE_ISSUER_ID ||
-    (!config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH && !config.GOOGLE_SERVICE_ACCOUNT_JSON)
-  )
-    return null;
+  if (!config.GOOGLE_WALLET_ENABLED || config.WALLET_MOCK) return null;
+  const credentials = await loadGoogleCredentials(config);
   const issuerId = z.string().regex(/^\d+$/).parse(config.GOOGLE_ISSUER_ID);
-  publicWalletOrigin(config.BASE_URL);
-  const credentials = credentialsSchema.parse(
-    JSON.parse(
-      config.GOOGLE_SERVICE_ACCOUNT_JSON ??
-        (await readFile(config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH!, 'utf8')),
-    ),
-  );
   const saveUrl = saveLinkSigner(credentials, config.BASE_URL);
   const auth = new JWT({
     email: credentials.client_email,
@@ -121,4 +111,21 @@ export async function createGoogleClient(config: Config): Promise<GoogleWalletCl
         api.loyaltyobject.patch({ resourceId: id, requestBody: value }, requestOptions),
       ),
   };
+}
+
+/** Offline file/key validation. Never contacts Google or returns native error details. */
+export async function loadGoogleCredentials(config: Config) {
+  try {
+    issuanceOrigin(config.BASE_URL);
+    if (!config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH || config.GOOGLE_SERVICE_ACCOUNT_JSON)
+      throw new Error('FILE_REQUIRED');
+    z.string().regex(/^\d+$/).parse(config.GOOGLE_ISSUER_ID);
+    const credentials = credentialsSchema.parse(
+      JSON.parse(await readFile(config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH, 'utf8')),
+    );
+    saveLinkSigner(credentials, config.BASE_URL);
+    return credentials;
+  } catch {
+    throw new Error('GOOGLE_CONFIGURATION_INVALID');
+  }
 }

@@ -385,3 +385,21 @@
   max-width: 100%;
   white-space: normal;
 }
+
+.google-wallet-form {
+  margin-block: 18px;
+}
+.enrollment-wallet .google-wallet-submit {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: auto;
+  min-height: 48px;
+}
+.google-wallet-submit img {
+  display: block;
+  height: 48px;
+  width: auto;
+  max-width: 100%;
+}

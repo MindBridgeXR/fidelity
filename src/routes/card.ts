@@ -65,7 +65,10 @@ export function cardRoutes(
         const { token } = tokenParamsSchema.parse(request.params);
         const query = pageQuerySchema.parse(request.query);
         const lang = resolveLanguage(query, request.headers['accept-language']);
-        if (path.endsWith('/apple.pkpass') && wallets.apple.mode !== 'mock')
+        if (
+          (path.endsWith('/apple.pkpass') && wallets.apple.mode !== 'mock') ||
+          (path.endsWith('/google') && wallets.mode !== 'mock')
+        )
           throw new AppError(403, 'VERIFIED_ENROLLMENT_REQUIRED', 'walletVerificationRequired');
         if (path.endsWith('/apple.pkpass') || path.endsWith('/google')) {
           const membership = await db.pass.findUnique({
@@ -94,9 +97,6 @@ export function cardRoutes(
         if (!card)
           return reply.code(404).type('text/html').send(errorPage(lang, messages[lang].notFound));
 
-        if (path.endsWith('/google') && wallets.mode !== 'mock') {
-          return reply.redirect(await wallets.saveUrl(token), 303);
-        }
         const qr = await customerQr(card.token, null);
         const qrDataUrl = `data:image/png;base64,${qr.toString('base64')}`;
         const html = cardPage({ ...card, qrDataUrl }, lang, {

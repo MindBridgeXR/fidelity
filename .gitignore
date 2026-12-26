@@ -37,3 +37,8 @@ backups/
 tmp/
 # Public trust anchor used only by the offline signing check (never a private key).
 !scripts/certificates/apple-root-ca.pem
+
+# Private Google Wallet credential directory (never publish key JSON).
+google-wallet/
+credentials/
+fidelity-518817-*.json

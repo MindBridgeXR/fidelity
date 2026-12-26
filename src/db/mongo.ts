@@ -829,7 +829,10 @@ class Repository {
   }
 
   private isDuplicate(error: unknown): boolean {
-    return error instanceof MongoServerError && error.code === 11000;
+    return (
+      error instanceof MongoDuplicateKeyError ||
+      (error instanceof MongoServerError && error.code === 11000)
+    );
   }
 
   private throwDuplicate(error: unknown): never {
@@ -1014,6 +1017,9 @@ async function initializeContext(context: Context): Promise<void> {
   await initializeCashierIndexes(context.db);
   await initializeEnrollmentIndexes(context.db);
   await initializeVerificationIndexes(context.db);
+  await context.db
+    .collection('GoogleWalletProvisioning')
+    .createIndex({ merchantId: 1 }, { name: 'google_wallet_merchant' });
   await context.db.collection('TierProgram').createIndex(
     { sourceMerchantId: 1 },
     {

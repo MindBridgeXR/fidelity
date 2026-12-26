@@ -66,5 +66,15 @@ export function productionConfig(env: NodeJS.ProcessEnv) {
     throw new ProductionConfigurationError(
       'read-only credential files instead of embedded PEM data',
     );
+  if (
+    config.GOOGLE_WALLET_ENABLED &&
+    (!/^\d+$/.test(config.GOOGLE_ISSUER_ID ?? '') ||
+      !config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH ||
+      !isAbsolute(config.GOOGLE_SERVICE_ACCOUNT_JSON_PATH) ||
+      config.GOOGLE_SERVICE_ACCOUNT_JSON)
+  )
+    throw new ProductionConfigurationError(
+      'a Google issuer string and absolute read-only credentials file',
+    );
   return config;
 }

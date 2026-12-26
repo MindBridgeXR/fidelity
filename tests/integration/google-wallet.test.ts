@@ -1,374 +1,440 @@
-import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
-import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import sharp from 'sharp';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { isolatedDatabase } from '../helpers/database.js';
+import { seedCashierAcceptance } from '../../seed/cashierAcceptance.js';
 import { buildApp } from '../../src/app.js';
 import { loadConfig } from '../../src/config.js';
-import { enroll } from '../../src/db/enroll.js';
-import { seedRestaurant } from '../helpers/merchant.js';
-import { GoogleRequestError } from '../../src/wallet/google.js';
-import { isolatedDatabase } from '../helpers/database.js';
+import { beginEnrollment, readPendingEnrollment } from '../../src/enrollment/service.js';
+import { createEnrollmentVerification } from '../../src/enrollment/verification.js';
+import { enrollmentStore } from '../../src/enrollment/store.js';
+import { FakeVerificationProvider, syntheticCode } from '../helpers/verification.js';
 import { FakeGoogleClient } from '../helpers/google.js';
-import { staffLogin } from '../helpers/staff-login.js';
+import { GoogleRequestError } from '../../src/wallet/google.js';
+import { googleProvisioning } from '../../src/wallet/googleProvisioning.js';
+import { verificationStore } from '../../src/enrollment/verificationStore.js';
+import {
+  scanMembership,
+  confirmLoyaltyVisit,
+  voidLoyaltyVisit,
+} from '../../src/cashier/service.js';
+import { requestWalletDelivery } from '../../src/db/walletDelivery.js';
+import { mongoContext } from '../../src/db/mongo.js';
+import { readCardData } from '../../src/render/card.js';
 
-describe('Google Wallet enrollment and updates', () => {
-  let workspace: Awaited<ReturnType<typeof isolatedDatabase>>;
-  let app: FastifyInstance;
-  let client: FakeGoogleClient;
-  let restaurantId: string;
-  let staffId: string;
-  let headers: Awaited<ReturnType<typeof staffLogin>>;
-  let logs = '';
-  let sequence = 0;
-  const secret = 'google-integration-test-session-secret-32-characters';
-  const logger = pino(
-    new Writable({
-      write(chunk, _encoding, done) {
-        logs += String(chunk);
-        done();
-      },
-    }),
-  );
-  const config = () =>
-    loadConfig({
-      NODE_ENV: 'test',
-      MONGODB_URI: workspace.url,
-      BASE_URL: 'https://loyalty.example',
-      SESSION_SECRET: secret,
-      STRIP_CACHE_DIR: workspace.cacheDir,
-      WALLET_MOCK: 'false',
-    });
+// Every record lives in a disposable Atlas database. Google and SMS transports are simulated.
+describe('protected Google enrollment and durable updates', () => {
+  let w: Awaited<ReturnType<typeof isolatedDatabase>>,
+    f: Awaited<ReturnType<typeof seedCashierAcceptance>>;
+  let app: FastifyInstance, client: FakeGoogleClient, logs: string;
+  let config: ReturnType<typeof loadConfig>;
+  const slug = 'billing-demo-paid',
+    origin = 'https://wallet.fidelity-demo.com';
   beforeAll(async () => {
-    workspace = await isolatedDatabase();
-    restaurantId = (
-      await seedRestaurant(workspace.db, {
-        slug: 'wallet-cafe',
-        name: 'Wallet Café',
-        cooldownSeconds: 120,
-        tiers: [
-          { name: 'Red', minPoints: 0, discountPct: 0, color: '#C62828' },
-          { name: 'Bronze', minPoints: 2, discountPct: 5, color: '#8D6E63' },
-        ],
-        staff: [{ email: 'wallet@example.com', name: 'Sara', password: 'wallet-test-password' }],
-      })
-    ).id;
-    staffId = (
-      await workspace.db.staffUser.findUniqueOrThrow({ where: { email: 'wallet@example.com' } })
-    ).id;
+    w = await isolatedDatabase();
+    f = await seedCashierAcceptance(w.db);
+  }, 180000);
+  afterAll(async () => {
+    await w?.cleanup();
   });
   beforeEach(async () => {
     logs = '';
-    await workspace.db.walletDelivery.updateMany({
-      data: { status: 'SUCCEEDED', leaseToken: null, lockedUntil: null },
-    });
     client = new FakeGoogleClient();
-    await workspace.db.restaurant.update({
-      where: { id: restaurantId },
-      data: { cooldownSeconds: 120 },
+    // Each test starts with a fresh simulated Google account. Its durable
+    // provisioning metadata must be isolated as well; keep recovery within a test.
+    await googleProvisioning(w.db).deleteMany({});
+    await verificationStore(w.db).limits.deleteMany({});
+    await w.db.walletDelivery.updateMany({
+      data: { status: 'SUCCEEDED', lockedUntil: null, leaseToken: null },
+    });
+    config = loadConfig({
+      NODE_ENV: 'test',
+      MONGODB_URI: w.url,
+      BASE_URL: origin,
+      WALLET_MOCK: 'false',
+      GOOGLE_WALLET_ENABLED: 'true',
+      STRIP_CACHE_DIR: w.cacheDir,
+      LOG_LEVEL: 'silent',
+      TWILIO_ACCOUNT_SID: `AC${'a'.repeat(32)}`,
+      TWILIO_AUTH_TOKEN: randomUUID(),
+      TWILIO_VERIFY_SERVICE_SID: `VA${'b'.repeat(32)}`,
+      TWILIO_VERIFY_ALLOWED_COUNTRIES: 'QA',
+      SESSION_SECRET: 'google-wallet-isolated-test-session-secret',
     });
     app = await buildApp({
-      db: workspace.db,
-      config: config(),
+      db: w.db,
+      config,
       googleClient: client,
-      walletRetry: { baseDelayMs: 20, maxAttempts: 3, pollIntervalMs: 10 },
-      logger,
+      walletRetry: { baseDelayMs: 20, pollIntervalMs: 20 },
+      logger: pino(
+        new Writable({
+          write(chunk, _encoding, done) {
+            logs += String(chunk);
+            done();
+          },
+        }),
+      ),
     });
-    headers = await staffLogin(app, 'wallet@example.com', 'wallet-test-password');
   });
   afterEach(async () => {
     await app?.close();
-  });
-  afterAll(async () => {
-    await workspace?.cleanup();
+    vi.unstubAllGlobals();
   });
 
-  async function signup(phone = `55${String(++sequence).padStart(6, '0')}`, target = app) {
-    const response = await target.inject({
-      method: 'POST',
-      url: '/join/wallet-cafe',
-      payload: { name: 'Private Guest', phone },
+  async function membership(targetSlug = slug, mock = false, existingPhone?: string) {
+    const handle = randomBytes(32).toString('base64url'),
+      phone =
+        existingPhone ?? `+97455${String(Math.floor(Math.random() * 1000000)).padStart(6, '0')}`,
+      sid = `VE${randomBytes(16).toString('hex')}`;
+    await beginEnrollment(w.db, targetSlug, handle, {
+      name: existingPhone ? 'Do not overwrite existing profile' : 'Private Google Member',
+      phoneE164: phone,
+      email: null,
     });
-    expect(response.statusCode).toBe(303);
-    const token = response.headers.location!.split('/')[2]!.split('?')[0]!;
-    const pass = await workspace.db.pass.findUniqueOrThrow({ where: { token } });
-    return { ...pass, objectId: `${client.issuerId}.${pass.googleObjectId}`, phone };
-  }
-  const waitObject = (id: string, points: number) =>
-    vi.waitFor(
-      () => {
-        expect(client.objects.get(id)?.loyaltyPoints?.balance?.int).toBe(points);
-      },
-      { timeout: 5000, interval: 10 },
+    // Exercise the production Twilio adapter's approved-response boundary without a network send.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        expect(String(url).startsWith('https://verify.twilio.com/')).toBe(true);
+        return new Response(
+          JSON.stringify(
+            init.method === 'GET'
+              ? {
+                  sid: config.TWILIO_VERIFY_SERVICE_SID,
+                  account_sid: config.TWILIO_ACCOUNT_SID,
+                  code_length: 6,
+                }
+              : {
+                  sid,
+                  service_sid: config.TWILIO_VERIFY_SERVICE_SID,
+                  account_sid: config.TWILIO_ACCOUNT_SID,
+                  to: phone,
+                  channel: 'sms',
+                  status: String(url).endsWith('/VerificationCheck') ? 'approved' : 'pending',
+                  date_created: new Date().toISOString(),
+                },
+          ),
+        );
+      }),
     );
-  const confirm = (token: string, key = randomUUID()) =>
-    app.inject({
-      method: 'POST',
-      url: '/api/staff/confirm-drink',
-      headers,
-      payload: { token, idempotencyKey: key },
+    const verifier = createEnrollmentVerification(
+      w.db,
+      { ...config, NODE_ENV: mock ? 'test' : 'development' },
+      mock ? new FakeVerificationProvider() : undefined,
+    );
+    await verifier.send(targetSlug, handle, '198.51.100.20', 'en', true);
+    await verifier.check(targetSlug, handle, '198.51.100.20', syntheticCode());
+    const pending = await readPendingEnrollment(w.db, targetSlug, handle);
+    const completed = await app.inject({
+      url: `/join/${targetSlug}/pending`,
+      headers: { cookie: `fidelity_enrollment=${handle}` },
     });
-
-  it('provisions after sign-up commits and serves the exact public hero image and default logo', async () => {
-    let observedCommit = false;
-    client.beforePatch = async (id) => {
-      const pass = await workspace.db.pass.findUnique({
-        where: { googleObjectId: id.split('.')[1]! },
-      });
-      observedCommit = Boolean(pass);
+    expect(completed.statusCode).toBe(303);
+    const grant = completed.cookies.find((c) => c.name === 'fidelity_enrollment_handoff')!;
+    const cookie = `fidelity_enrollment=${handle}; ${grant.name}=${grant.value}`;
+    const page = await app.inject({
+      url: `/join/${targetSlug}/wallet`,
+      headers: { cookie, 'user-agent': 'Android' },
+    });
+    expect(page.statusCode).toBe(200);
+    const csrf = page.body.match(/name="csrfToken" value="([^"]+)"/)?.[1];
+    const pass = await w.db.pass.findFirstOrThrow({ where: { customerId: pending.customerId } });
+    return {
+      handle,
+      cookie,
+      csrf,
+      pass,
+      pending,
+      phone,
+      page,
+      targetSlug,
+      objectId: `${client.issuerId}.${pass.googleObjectId}`,
     };
-    const pass = await signup();
-    await waitObject(pass.objectId, 0);
-    expect(observedCommit).toBe(true);
-    expect(client.classes.size).toBe(1);
-    expect(client.objects.get(pass.objectId)?.barcode?.value).toBe(pass.token);
-    const card = await app.inject(`/card/${pass.token}`);
-    expect(card.body).toContain('Download my QR code');
-    expect(card.body).not.toContain('id="google-wallet"');
-    const uri = client.objects.get(pass.objectId)!.heroImage!.sourceUri!.uri!;
-    const imagePath = new URL(uri).pathname;
-    expect(card.body).toContain(imagePath);
-    const png = await app.inject(imagePath);
-    expect(png.statusCode).toBe(200);
-    expect(png.headers['cache-control']).toContain('immutable');
-    expect(png.headers['cross-origin-resource-policy']).toBe('cross-origin');
-    expect(await sharp(png.rawPayload).metadata()).toMatchObject({
-      format: 'png',
-      width: 1125,
-      height: 432,
-    });
-    const logo = await app.inject('/assets/wallet-logo.png');
-    expect(logo.headers['content-type']).toBe('image/png');
-    expect(await sharp(logo.rawPayload).metadata()).toMatchObject({ width: 660, height: 660 });
-  });
-
-  it('keeps one object for duplicate sign-up and concurrent saves', async () => {
-    const pass = await signup();
-    await waitObject(pass.objectId, 0);
-    const duplicate = await signup(pass.phone);
-    expect(duplicate.token).toBe(pass.token);
-    const results = await Promise.all(
-      Array.from({ length: 5 }, () => app.inject(`/card/${pass.token}/google`)),
-    );
-    for (const result of results) {
-      expect(result.statusCode).toBe(303);
-      expect(result.headers.location).toBe(
-        `https://pay.google.com/gp/v/save/test-${pass.objectId}`,
+  }
+  type Member = Awaited<ReturnType<typeof membership>>;
+  async function save(m: Member, target = m.targetSlug) {
+    const request = () =>
+      app.inject({
+        method: 'POST',
+        url: `/join/${target}/google`,
+        headers: { cookie: m.cookie, accept: 'application/json' },
+        payload: { csrfToken: m.csrf },
+      });
+    const response = await request();
+    if (response.statusCode !== 503) return response;
+    // Simulate the documented user retry after slow durable provisioning, never another OTP.
+    try {
+      await vi.waitFor(() => expect(client.objects.has(m.objectId)).toBe(true), { timeout: 30000 });
+    } catch {
+      const marker = await googleProvisioning(w.db).findOne({ _id: m.pass.id });
+      const job = await w.db.walletDelivery.findUnique({
+        where: { passId_provider: { passId: m.pass.id, provider: 'GOOGLE' } },
+      });
+      const failures = logs.split('\n').flatMap((line) => {
+        try {
+          const r = JSON.parse(line);
+          return ['GOOGLE_SYNC_FAILED', 'GOOGLE_SAVE_FAILED'].includes(r.code)
+            ? [{ code: r.code, category: r.category, httpStatus: r.httpStatus }]
+            : [];
+        } catch {
+          return [];
+        }
+      });
+      throw new Error(
+        JSON.stringify({
+          markerPresent: Boolean(marker),
+          jobStatus: job?.status,
+          attempts: job?.attempts,
+          lastError: job?.lastErrorCode,
+          providerMethods: client.calls.map((c) => c.method),
+          failures,
+        }),
       );
-      expect(result.headers['cache-control']).toBe('no-store');
-      expect(result.headers['referrer-policy']).toBe('no-referrer');
     }
-    expect(client.objects.size).toBe(1);
-    expect(client.calls.filter((call) => call.method === 'insertObject')).toHaveLength(1);
-    expect(client.calls.filter((call) => call.method === 'insertClass')).toHaveLength(1);
-    expect(
-      (await workspace.db.pass.findUniqueOrThrow({ where: { id: pass.id } })).googleObjectId,
-    ).toBe(pass.googleObjectId);
-  });
-
-  it('recovers class/object insert races and repairs a missing object before signing', async () => {
-    const local = await enroll(
-      workspace.db,
-      restaurantId,
-      'Race Guest',
-      `+97455${String(++sequence).padStart(6, '0')}`,
+    return request();
+  }
+  const waitPoints = (m: Member, points: number) =>
+    vi.waitFor(
+      () => expect(client.objects.get(m.objectId)?.loyaltyPoints?.balance?.int).toBe(points),
+      { timeout: 30000, interval: 50 },
     );
+
+  it('issues only after real-adapter approval, keeps one identity on concurrent retries, and exposes no personal artwork', async () => {
+    const m = await membership();
+    expect(m.page.body).toContain('/assets/add-to-google-wallet-en.svg');
+    expect(m.page.body).toContain('Opening the link does not confirm');
+    expect(m.page.headers['cache-control']).toContain('no-store');
+    expect(m.page.headers['content-security-policy']).toContain("form-action 'self'");
+    expect(m.page.headers['content-security-policy']).not.toContain('pay.google.com');
+    const arabic = await app.inject({
+      url: `/join/${slug}/wallet?lang=ar`,
+      headers: { cookie: m.cookie, 'user-agent': 'Android' },
+    });
+    expect(arabic.body).toContain('dir="rtl"');
+    expect(arabic.body).toContain('/assets/add-to-google-wallet-ar.svg');
+    const before = await w.db.customer.count();
     client.classInsertRace = true;
     client.objectInsertRace = true;
-    const response = await app.inject(`/card/${local.token}/google`);
-    expect(response.statusCode).toBe(303);
-    expect(client.calls.some((call) => call.method === 'patchClass')).toBe(true);
-    // The durable worker may also reconcile the enrollment while the foreground
-    // save runs. Both paths must recover the insert race and keep one object.
-    expect(
-      client.calls.filter((call) => call.method === 'patchObject').length,
-    ).toBeGreaterThanOrEqual(2);
+    const responses = await Promise.all([save(m), save(m), save(m)]);
+    for (const r of responses) {
+      expect(r.statusCode).toBe(200);
+      expect(r.json().saveUrl).toContain('/gp/v/save/');
+      expect(r.headers['cache-control']).toContain('no-store');
+      expect(r.headers['referrer-policy']).toBe('no-referrer');
+    }
     expect(client.objects.size).toBe(1);
-    expect(client.calls.filter((call) => call.method === 'insertObject')).toHaveLength(1);
-    expect(client.objects.get(`${client.issuerId}.${local.googleObjectId}`)?.accountName).toBe(
-      'Race Guest',
-    );
+    expect(
+      client.calls.filter((c) => c.method === 'insertObject' && c.id === m.objectId),
+    ).toHaveLength(1);
+    expect(await w.db.customer.count()).toBe(before);
+    const object = client.objects.get(m.objectId)!;
+    expect(object.barcode?.value).toBe(m.pass.token);
+    expect(object.textModulesData?.find((x) => x.id === 'discount')?.body).toBe('15%');
+    expect(object.textModulesData?.find((x) => x.id === 'platform')?.body).toContain('Fidelity');
+    expect((await save(m)).json().saveUrl).toBe(responses[0]!.json().saveUrl);
+    const recovered = await membership(slug, false, m.phone);
+    expect(recovered.pass.id).toBe(m.pass.id);
+    expect(recovered.pass.googleObjectId).toBe(m.pass.googleObjectId);
+    expect(recovered.pass.token).toBe(m.pass.token);
+    expect((await save(recovered)).json().saveUrl).toBe(responses[0]!.json().saveUrl);
+    expect(client.objects.get(m.objectId)?.accountName).toBe('Private Google Member');
+    expect(await w.db.customer.count()).toBe(before);
+    for (const uri of [
+      object.heroImage?.sourceUri?.uri,
+      [...client.classes.values()][0]!.programLogo?.sourceUri?.uri,
+    ]) {
+      expect(uri).toMatch(/^https:\/\/wallet.fidelity-demo.com\/assets\/google\/merchants\//);
+      expect(uri).not.toContain(m.pass.token);
+      const asset = await app.inject(new URL(uri!).pathname);
+      expect(asset.statusCode).toBe(200);
+      expect(asset.headers['content-type']).toBe('image/png');
+      expect(asset.rawPayload.includes(Buffer.from('Private Google Member'))).toBe(false);
+    }
+    for (const lang of ['en', 'ar'])
+      expect((await app.inject(`/assets/add-to-google-wallet-${lang}.svg`)).statusCode).toBe(200);
+    expect((await app.inject(`/card/${m.pass.token}/google`)).statusCode).toBe(403);
+    for (const privateValue of [m.phone, m.pass.token, 'Private Google Member', '/gp/v/save/'])
+      expect(logs).not.toContain(privateValue);
   });
 
-  it('patches rank, hero image and class color after a drink without changing another customer', async () => {
-    const pass = await signup();
-    const other = await signup();
-    await waitObject(pass.objectId, 0);
-    await waitObject(other.objectId, 0);
-    const oldClassId = client.objects.get(pass.objectId)!.classId!;
-    const oldHero = client.objects.get(pass.objectId)!.heroImage!.sourceUri!.uri;
-    await workspace.db.drinkEvent.create({
+  it('rejects missing, pending, expired, mock-approved, bad-CSRF and cross-merchant handoffs', async () => {
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/join/${slug}/google`,
+          payload: { csrfToken: 'x' },
+        })
+      ).statusCode,
+    ).toBe(403);
+    const pending = randomBytes(32).toString('base64url');
+    await beginEnrollment(w.db, slug, pending, {
+      name: 'Pending',
+      phoneE164: '+97455118822',
+      email: null,
+    });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/join/${slug}/google`,
+          headers: { cookie: `fidelity_enrollment=${pending}` },
+          payload: { csrfToken: 'x' },
+        })
+      ).statusCode,
+    ).toBe(403);
+    const m = await membership();
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/join/${slug}/google`,
+          headers: { cookie: m.cookie, accept: 'application/json' },
+          payload: { csrfToken: 'wrong' },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect((await save(m, 'billing-demo-legacy')).statusCode).toBe(403);
+    await enrollmentStore(w.db).pending.updateOne(
+      { _id: m.pending._id },
+      { $set: { handoffExpiresAt: new Date(0) } },
+    );
+    expect((await save(m)).statusCode).toBe(403);
+    const mocked = await membership(slug, true);
+    expect(mocked.csrf).toBeUndefined();
+    // Even a correctly bound CSRF cannot turn MOCK approval into real issuance.
+    const { createHmac } = await import('node:crypto');
+    mocked.csrf = createHmac('sha256', config.SESSION_SECRET!)
+      .update(`enrollment:${slug}:${mocked.handle}`)
+      .digest('base64url');
+    expect((await save(mocked)).statusCode).toBe(403);
+    expect(client.objects.size).toBe(0);
+    expect(await googleProvisioning(w.db).findOne({ _id: mocked.pass.id })).toBeNull();
+  });
+
+  it('keeps shared-program merchants isolated and scanner confirmations update the existing object exactly once', async () => {
+    const merchant = await w.db.restaurant.findUniqueOrThrow({ where: { id: f.merchantId } });
+    const other = await w.db.restaurant.findUniqueOrThrow({
+      where: { slug: 'billing-demo-legacy' },
+    });
+    await w.db.restaurant.update({
+      where: { id: other.id },
       data: {
-        passId: pass.id,
-        staffUserId: staffId,
-        idempotencyKey: randomUUID(),
-        createdAt: new Date(Date.now() - 3600000),
+        activeTierProgramId: merchant.activeTierProgramId,
+        activeTierProgramRevision: merchant.activeTierProgramRevision,
       },
     });
-    const result = await confirm(pass.token);
-    expect(result.statusCode).toBe(200);
-    expect(result.json()).toMatchObject({ appliedDiscountPct: 0, discountPct: 5, rankUp: true });
-    await waitObject(pass.objectId, 2);
-    const object = client.objects.get(pass.objectId)!;
-    expect(object.classId).not.toBe(oldClassId);
-    expect(client.classes.get(object.classId!)?.hexBackgroundColor).toBe('#8D6E63');
-    expect(object.textModulesData?.find((field) => field.id === 'discount')?.body).toBe('5%');
-    expect(object.heroImage!.sourceUri!.uri).not.toBe(oldHero);
-    expect(client.objects.get(other.objectId)?.classId).toBe(oldClassId);
-    expect(client.classes.get(oldClassId)?.hexBackgroundColor).toBe('#C62828');
-  });
-
-  it('does not block confirmation on an in-flight Google call and retries a transient failure', async () => {
-    const pass = await signup();
-    await waitObject(pass.objectId, 0);
-    let fail!: (error: Error) => void;
-    const pending = new Promise<void>((_resolve, reject) => {
-      fail = reject;
+    await w.db.restaurant.update({ where: { id: f.merchantId }, data: { cooldownSeconds: 0 } });
+    const a = await membership(),
+      b = await membership('billing-demo-legacy');
+    await Promise.all([save(a), save(b)]);
+    expect(client.objects.get(a.objectId)?.classId).not.toBe(
+      client.objects.get(b.objectId)?.classId,
+    );
+    const staff = await w.db.staffUser.findUniqueOrThrow({ where: { email: f.merchantEmail } }),
+      actor = { id: staff.id, restaurantId: f.merchantId };
+    const before = await w.db.pass.findUniqueOrThrow({ where: { id: a.pass.id } });
+    const scan = await scanMembership(w.db, actor, {
+      token: client.objects.get(a.objectId)!.barcode!.value,
     });
-    let started = false;
+    expect(scan).toMatchObject({ discountPct: 15, qualifyingPurchases: 0 });
+    expect(
+      (await w.db.pass.findUniqueOrThrow({ where: { id: a.pass.id } })).qualifyingPurchaseCount,
+    ).toBe(before.qualifyingPurchaseCount);
+    const input = { scanSession: scan.scanSession!, idempotencyKey: randomUUID() };
+    const result = await confirmLoyaltyVisit(w.db, actor, input);
+    expect(result.kind).toBe('confirmed');
+    await confirmLoyaltyVisit(w.db, actor, input);
+    await waitPoints(a, 1);
+    expect(client.objects.get(b.objectId)?.loyaltyPoints?.balance?.int).toBe(0);
+    const card = await readCardData(w.db, a.pass.token);
+    expect(card?.points).toBe(1);
+    if (result.kind === 'confirmed')
+      await voidLoyaltyVisit(w.db, actor, result.result.confirmationId, {
+        idempotencyKey: randomUUID(),
+        reason: 'Test reversal',
+      });
+    await waitPoints(a, 0);
+    const foreignStaff = await w.db.staffUser.findUniqueOrThrow({
+      where: { email: 'billing-legacy@example.test' },
+    });
+    await expect(
+      scanMembership(
+        w.db,
+        { id: foreignStaff.id, restaurantId: other.id },
+        { token: a.pass.token },
+      ),
+    ).rejects.toMatchObject({ code: 'CARD_NOT_FOUND' });
+    await w.db.$transaction(async (tx) => {
+      await tx.customer.update({
+        where: { id: a.pass.customerId },
+        data: { mobileVerifiedAt: null },
+      });
+      await requestWalletDelivery(tx, a.pass.id);
+    });
+    await vi.waitFor(() => expect(client.objects.get(a.objectId)?.state).toBe('INACTIVE'), {
+      timeout: 15000,
+    });
+  }, 300000);
+
+  it('retries provider failures and rereads current state after an in-flight revision changes', async () => {
+    const m = await membership();
+    let failures = 1;
+    client.beforePatch = async () => {
+      if (failures-- > 0) throw new GoogleRequestError(503);
+    };
+    expect((await save(m)).statusCode).toBe(200);
+    expect(logs).toContain('PENDING');
+    let release!: () => void,
+      started = false;
+    const barrier = new Promise<void>((r) => {
+      release = r;
+    });
     client.beforePatch = async () => {
       client.beforePatch = undefined;
-      expect(await workspace.db.drinkEvent.count({ where: { passId: pass.id } })).toBe(1);
       started = true;
-      await pending;
+      await barrier;
     };
-    try {
-      const result = await confirm(pass.token);
-      expect(result.statusCode).toBe(200);
-      await vi.waitFor(() => expect(started).toBe(true), { timeout: 3000 });
-      expect(client.objects.get(pass.objectId)?.loyaltyPoints?.balance?.int).toBe(0);
-    } finally {
-      fail(new GoogleRequestError(503));
-    }
-    await waitObject(pass.objectId, 1);
-    expect(logs).toContain('WALLET_DELIVERY_RESULT');
-    expect(logs).toContain('PENDING');
-    expect(logs).not.toContain(pass.token);
-    expect(logs).not.toContain('Private Guest');
-    expect(await workspace.db.drinkEvent.count({ where: { passId: pass.id } })).toBe(1);
-  });
-
-  it('serializes foreground saves with background updates and re-reads current points on retry', async () => {
-    await workspace.db.restaurant.update({
-      where: { id: restaurantId },
-      data: { cooldownSeconds: 0 },
+    await w.db.$transaction(async (tx) => {
+      await tx.pass.update({ where: { id: m.pass.id }, data: { qualifyingPurchaseCount: 1 } });
+      await requestWalletDelivery(tx, m.pass.id);
     });
-    const pass = await signup();
-    await waitObject(pass.objectId, 0);
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const versions: number[] = [];
-    let active = 0;
-    let maximumActive = 0;
-    client.beforePatch = async (_id, object) => {
-      active++;
-      maximumActive = Math.max(maximumActive, active);
-      versions.push(object.loyaltyPoints!.balance!.int!);
-      if (versions.length === 1) await pending;
-      active--;
-    };
     try {
-      expect((await confirm(pass.token)).statusCode).toBe(200);
-      await vi.waitFor(() => expect(versions).toEqual([1]));
-      expect((await confirm(pass.token)).statusCode).toBe(200);
-      const saving = app.inject(`/card/${pass.token}/google`);
-      release();
-      expect((await saving).statusCode).toBe(303);
-      await waitObject(pass.objectId, 2);
-      await vi.waitFor(() => expect(versions.length).toBeGreaterThanOrEqual(2));
-      expect(maximumActive).toBe(1);
-      expect(versions).toEqual([...versions].sort());
+      await vi.waitFor(() => expect(started).toBe(true), { timeout: 30000 });
+      await w.db.$transaction(async (tx) => {
+        await tx.pass.update({ where: { id: m.pass.id }, data: { qualifyingPurchaseCount: 2 } });
+        await requestWalletDelivery(tx, m.pass.id);
+      });
     } finally {
       release();
     }
+    await waitPoints(m, 2);
+    expect(
+      client.objects.get(m.objectId)?.textModulesData?.find((x) => x.id === 'discount')?.body,
+    ).toBe('20%');
   });
 
-  it('does not schedule extra writes on rejected confirmations or successful idempotent replays', async () => {
-    const pass = await signup();
-    await waitObject(pass.objectId, 0);
-    const key = randomUUID();
-    const first = await confirm(pass.token, key);
-    await waitObject(pass.objectId, 1);
-    const callCount = client.calls.length;
-    expect((await confirm(pass.token)).statusCode).toBe(409);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(client.calls.length).toBe(callCount);
-    const replay = await confirm(pass.token, key);
-    expect(replay.body).toBe(first.body);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(client.calls.length).toBe(callCount);
-    expect(await workspace.db.drinkEvent.count({ where: { passId: pass.id } })).toBe(1);
-  });
-
-  it('keeps enrollment available during a provider failure and returns sanitized 503 save errors', async () => {
-    client.failure = new Error('Bearer secret; Private Guest; private_key=do-not-log');
-    const pass = await signup();
-    const result = await app.inject(`/card/${pass.token}/google?lang=ar`);
-    expect(result.statusCode).toBe(503);
-    expect(result.body).toContain('غير متاح مؤقتاً');
-    expect((await app.inject(`/card/${pass.token}`)).statusCode).toBe(200);
-    expect(result.body).not.toContain('do-not-log');
-    expect(logs).not.toContain('do-not-log');
-    expect(logs).not.toContain(pass.token);
-    expect(logs).not.toContain('Private Guest');
-  });
-
-  it('makes no Google calls in mock mode even with a supplied client', async () => {
-    // A live worker sharing this database would intentionally pick up durable
-    // intents created by any instance. Stop it to test the mock instance alone.
-    await app.close();
-    const mock = await buildApp({
-      db: workspace.db,
-      config: { ...config(), WALLET_MOCK: true },
+  it('leaves Google completely idle when disabled, and does not provision unsolicited memberships', async () => {
+    await app.ready();
+    await app.drainWalletDeliveries({ maxJobs: 100 });
+    expect(client.objects.size).toBe(0);
+    const disabled = await buildApp({
+      db: w.db,
+      config: {
+        ...config,
+        GOOGLE_WALLET_ENABLED: false,
+        GOOGLE_SERVICE_ACCOUNT_JSON_PATH: '/missing/private.json',
+      },
       googleClient: client,
-      logger,
     });
     try {
-      const pass = await signup(undefined, mock);
-      const preview = await mock.inject(`/card/${pass.token}/google?lang=ar`);
-      expect(preview.statusCode).toBe(200);
-      expect(preview.body).toContain('معاينة Google Wallet');
-      expect(preview.body).toContain('لا تُحفظ البطاقة');
-      expect(preview.body).toContain('dir="rtl"');
+      expect((await disabled.inject('/healthz')).statusCode).toBe(200);
       expect(client.calls).toHaveLength(0);
     } finally {
-      await mock.close();
+      await disabled.close();
     }
-  });
-
-  it('starts without credentials and handles invalid service-account files with a clear 503', async () => {
-    const pass = await enroll(
-      workspace.db,
-      restaurantId,
-      'Local Guest',
-      `+97455${String(++sequence).padStart(6, '0')}`,
-    );
-    const invalidFile = join(workspace.cacheDir, 'invalid-account.json');
-    await writeFile(invalidFile, JSON.stringify({ private_key: 'PRIVATE-CREDENTIAL-MARKER' }));
-    for (const extra of [
-      {},
-      { GOOGLE_ISSUER_ID: '123', GOOGLE_SERVICE_ACCOUNT_JSON_PATH: invalidFile },
-    ]) {
-      const unavailable = await buildApp({
-        db: workspace.db,
-        config: { ...config(), ...extra },
-        logger,
-      });
-      try {
-        expect((await unavailable.inject('/healthz')).statusCode).toBe(200);
-        const result = await unavailable.inject(`/card/${pass.token}/google`);
-        expect(result.statusCode).toBe(503);
-        expect(result.body).toContain('Google Wallet is not configured');
-        expect(result.body).not.toContain('PRIVATE-CREDENTIAL-MARKER');
-        expect(logs).not.toContain('PRIVATE-CREDENTIAL-MARKER');
-      } finally {
-        await unavailable.close();
-      }
-    }
+    expect(mongoContext(w.db).database.databaseName).toMatch(/_test$/);
   });
 });

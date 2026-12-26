@@ -13,7 +13,8 @@ import {
 } from '../enrollment/service.js';
 import { enrollmentMessages } from '../enrollment/messages.js';
 import { messages, resolveLanguage, type Language } from '../i18n/index.js';
-import { errorPage } from '../views/html.js';
+import { serviceDisclosure } from '../views/service.js';
+import { errorPage, page, escapeHtml as e } from '../views/html.js';
 import { joinPage } from '../views/join.js';
 import { enrollmentSchema, pageQuerySchema, slugParamsSchema } from './validation.js';
 import { AppError } from '../errors.js';
@@ -378,22 +379,77 @@ export function joinRoutes(
           const card = await readCardData(db, customer.pass!.token);
           if (!card) throw new AppError(404, 'CARD_NOT_FOUND', 'cardNotFound');
           let ready = false;
+          let googleReady = false;
           try {
             issuanceOrigin(config.BASE_URL);
             await enrollmentWalletMembership(db, slug, token, request.cookies[handoffCookie], true);
             ready = !config.WALLET_MOCK && wallets.apple.mode === 'live';
+            googleReady =
+              !config.WALLET_MOCK && config.GOOGLE_WALLET_ENABLED && wallets.mode === 'live';
           } catch {
             /* No real issuance for mock approvals or incomplete configuration. */
           }
           return reply
             .header('Cache-Control', 'private, no-store')
             .type('text/html')
-            .send(enrollmentWalletPage(card, lang, ready, request.headers['user-agent']));
+            .send(
+              enrollmentWalletPage(
+                card,
+                lang,
+                ready,
+                request.headers['user-agent'],
+                googleReady,
+                csrf(token, slug),
+              ),
+            );
         } catch (error) {
           return unavailable(reply, lang, error);
         }
       },
     );
+  app.post(
+    '/join/:slug/google',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store').header('Referrer-Policy', 'no-referrer');
+      const { slug } = slugParamsSchema.parse(request.params);
+      pageQuerySchema.parse(request.query);
+      const token = handle(request);
+      if (!token) throw new AppError(403, 'VERIFICATION_REQUIRED', 'walletVerificationRequired');
+      const input = z.object({ csrfToken: z.string() }).strict().parse(request.body);
+      const expected = Buffer.from(csrf(token, slug)),
+        supplied = Buffer.from(input.csrfToken);
+      if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied))
+        throw new AppError(403, 'INVALID_CSRF', 'invalidRequest');
+      const { customer, merchant } = await enrollmentWalletMembership(
+        db,
+        slug,
+        token,
+        request.cookies[handoffCookie],
+        true,
+      );
+      try {
+        issuanceOrigin(config.BASE_URL);
+      } catch {
+        throw new AppError(503, 'WALLET_ORIGIN_UNAVAILABLE', 'walletOriginUnavailable');
+      }
+      if (config.WALLET_MOCK || !config.GOOGLE_WALLET_ENABLED || wallets.mode !== 'live')
+        throw new AppError(503, 'GOOGLE_UNAVAILABLE', 'googleUnavailable');
+      const saveUrl = await wallets.saveUrl(customer.pass!.token);
+      if (request.headers.accept?.includes('application/json')) return { saveUrl };
+      const lang = resolveLanguage(request.query, request.headers['accept-language']);
+      const label = lang === 'ar' ? 'إضافة إلى Google Wallet' : 'Add to Google Wallet';
+      return reply
+        .type('text/html')
+        .send(
+          page(
+            label,
+            lang,
+            `<section class="form-panel"><h1>${label}</h1><h2>${e(merchant.name)}</h2><p>${e(customer.name)}</p>${serviceDisclosure(lang, merchant.name)}<p>${lang === 'ar' ? 'أكمل الحفظ في Google Wallet.' : 'Complete the save in Google Wallet.'}</p><a href="${e(saveUrl)}"><img src="/assets/add-to-google-wallet-${lang}.svg" height="48" alt="${label}"></a></section>`,
+          ),
+        );
+    },
+  );
   app.get(
     '/join/:slug/apple.pkpass',
     {

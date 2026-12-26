@@ -1,6 +1,7 @@
 import type { walletobjects_v1 } from 'googleapis/build/src/apis/walletobjects/v1.js';
 import type { RenderedCard } from '../render/card.js';
 import { messages } from '../i18n/index.js';
+import { createHash } from 'node:crypto';
 import { programTitle } from '../cards/presentation.js';
 import { tierState } from '../commerce/tiers.js';
 import { membershipPresentation } from '../cards/membership.js';
@@ -26,7 +27,11 @@ export function googlePayload(card: RenderedCard, issuerId: string, baseUrl: str
     const model = membershipPresentation(card.restaurant, card.tiers, card.points, lang);
     return model.progressText;
   };
-  const classId = `${issuerId}.fidelity_${card.restaurant.id}_${card.rank.minPoints}`;
+  const association = `${card.restaurant.id}:${card.restaurant.activeTierProgramId ?? 'legacy'}`;
+  const classId = `${issuerId}.fidelity_${createHash('sha256').update(association).digest('hex')}`;
+  const assetRoot = new URL(`/assets/google/merchants/${card.restaurant.id}/`, baseUrl);
+  const asset = (name: string) =>
+    new URL(`${name}.png?v=${card.restaurant.cardRevision}`, assetRoot).href;
   const objectId = `${issuerId}.${card.googleObjectId}`;
   const image = (uri: string, en: string, ar: string): walletobjects_v1.Schema$Image => ({
     sourceUri: { uri },
@@ -34,19 +39,14 @@ export function googlePayload(card: RenderedCard, issuerId: string, baseUrl: str
   });
   const loyaltyClass: LoyaltyClass = {
     id: classId,
-    issuerName: card.restaurant.name,
-    programName: programTitle(card.restaurant),
+    issuerName: 'Fidelity by MindbridgeXR',
+    programName: `${card.restaurant.name} · ${programTitle(card.restaurant)}`.slice(0, 120),
     reviewStatus: 'UNDER_REVIEW',
     countryCode: card.restaurant.defaultCountry,
-    programLogo: image(
-      new URL(card.restaurant.logoUrl ?? '/assets/wallet-logo.png', baseUrl).href,
-      card.restaurant.name,
-      card.restaurant.name,
-    ),
+    programLogo: image(asset('logo'), card.restaurant.name, card.restaurant.name),
     hexBackgroundColor: appearance.background,
     accountNameLabel: messages.en.member,
     localizedAccountNameLabel: localized(messages.en.member, messages.ar.member),
-    rewardsTier: card.rank.name,
     rewardsTierLabel: messages.en.rank,
     localizedRewardsTierLabel: localized(messages.en.rank, messages.ar.rank),
     multipleDevicesAndHoldersAllowedStatus: 'ONE_USER_ALL_DEVICES',
@@ -70,25 +70,41 @@ export function googlePayload(card: RenderedCard, issuerId: string, baseUrl: str
   const loyaltyObject: LoyaltyObject = {
     id: objectId,
     classId,
-    state: 'ACTIVE',
+    state:
+      card.membershipVerified !== false &&
+      card.restaurant.status === 'ACTIVE' &&
+      (!card.service || card.service.available)
+        ? 'ACTIVE'
+        : 'INACTIVE',
     accountName: card.customerName,
     barcode: { type: 'QR_CODE', value: card.token },
-    heroImage: image(
-      new URL(`/assets/strip/${card.stripHash}.png`, baseUrl).href,
-      appearance.progressText,
-      membershipPresentation(card.restaurant, card.tiers, card.points, 'ar').progressText,
-    ),
+    heroImage: image(asset('hero'), card.restaurant.name, card.restaurant.name),
     loyaltyPoints: {
-      label: messages.en.points,
-      localizedLabel: localized(messages.en.points, messages.ar.points),
-      balance: card.loyalty
-        ? { int: null, double: card.points, string: null }
-        : {
-            int: card.points,
-            ...(card.restaurant.currentLoyaltyProgramId ? { double: null, string: null } : {}),
-          },
+      label: 'Purchases',
+      localizedLabel: localized('Purchases', 'المشتريات'),
+      balance: { int: card.points, double: null, string: null },
     },
     textModulesData: [
+      {
+        id: 'platform',
+        header: 'Loyalty service',
+        body: `Fidelity operates this loyalty service for ${card.restaurant.name}. Benefits are provided by the merchant.`,
+        localizedHeader: localized('Loyalty service', 'خدمة الولاء'),
+        localizedBody: localized(
+          `Fidelity operates this loyalty service for ${card.restaurant.name}. Benefits are provided by the merchant.`,
+          `تدير Fidelity خدمة الولاء لدى ${card.restaurant.name}. يوفر التاجر مزايا العضوية.`,
+        ),
+      },
+      {
+        id: 'purchases',
+        header: 'Qualifying purchases',
+        body: String(card.points),
+        localizedHeader: localized('Qualifying purchases', 'المشتريات المؤهلة'),
+        localizedBody: localized(
+          String(card.points),
+          new Intl.NumberFormat('ar').format(card.points),
+        ),
+      },
       ...(card.service && !card.service.available
         ? [
             {
@@ -130,11 +146,11 @@ export function googlePayload(card: RenderedCard, issuerId: string, baseUrl: str
         ),
       },
       {
-        id: 'stamps',
-        header: messages.en.stamps,
+        id: 'progress',
+        header: 'Tier progress',
         body: next('en'),
         localizedBody: localized(next('en'), next('ar')),
-        localizedHeader: localized(messages.en.stamps, messages.ar.stamps),
+        localizedHeader: localized('Tier progress', 'التقدم في المستوى'),
       },
     ],
   };

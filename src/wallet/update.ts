@@ -2,12 +2,18 @@ import type { PrismaClient } from '@prisma/client';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
-import { createGoogleClient, retryableGoogleError, type GoogleWalletClient } from './google.js';
+import {
+  createGoogleClient,
+  retryableGoogleError,
+  GoogleRequestError,
+  type GoogleWalletClient,
+} from './google.js';
 import { createGoogleSynchronizer } from './googleSync.js';
 import { DeliveryWorker, type DeliveryOptions } from './delivery.js';
 import { createAppleUpdates, type AppleProviders } from './appleUpdates.js';
 import { retryableApnsError } from './apns.js';
-import { requestWalletDelivery } from '../db/walletDelivery.js';
+import { googleProvisioning, requestGoogleProvisioning } from './googleProvisioning.js';
+import { setTimeout as pause } from 'node:timers/promises';
 import type { AssetStore } from '../render/assetStore.js';
 
 export type WalletMode = 'mock' | 'live' | 'unavailable';
@@ -26,7 +32,7 @@ export async function createWalletUpdates(
   const apple = await createAppleUpdates(config, db, logger, options.apple, options.assets);
   let client: GoogleWalletClient | null = null;
   let mode: WalletMode = config.WALLET_MOCK ? 'mock' : 'unavailable';
-  if (!config.WALLET_MOCK) {
+  if (!config.WALLET_MOCK && config.GOOGLE_WALLET_ENABLED) {
     try {
       client = options.googleClient ?? (await createGoogleClient(config));
     } catch {
@@ -45,11 +51,34 @@ export async function createWalletUpdates(
         ? {
             GOOGLE: {
               async run(passId: string) {
+                const intent = await googleProvisioning(db).findOne({ _id: passId });
+                if (!intent || intent.issuerId !== client!.issuerId) return;
                 const pass = await db.pass.findUnique({
                   where: { id: passId },
-                  select: { token: true },
+                  include: { customer: true },
                 });
-                if (pass) await google!.sync(pass.token);
+                if (pass && intent.merchantId === pass.customer.restaurantId) {
+                  try {
+                    await google!.sync(pass.token);
+                  } catch (error) {
+                    logger.warn(
+                      {
+                        code: 'GOOGLE_SYNC_FAILED',
+                        category:
+                          error instanceof AppError
+                            ? error.code
+                            : error instanceof GoogleRequestError
+                              ? 'PROVIDER'
+                              : 'INTERNAL',
+                        ...(error instanceof GoogleRequestError
+                          ? { httpStatus: error.status }
+                          : {}),
+                      },
+                      'Google synchronization failed',
+                    );
+                    throw error;
+                  }
+                }
               },
               retryable: retryableGoogleError,
             },
@@ -77,23 +106,26 @@ export async function createWalletUpdates(
     async saveUrl(token: string): Promise<string> {
       if (!client || !google) throw new AppError(503, 'GOOGLE_UNAVAILABLE', 'googleUnavailable');
       try {
-        return client.saveUrl(await google.sync(token));
-      } catch {
-        try {
-          await db.$transaction(async (tx) => {
-            const pass = await tx.pass.findUnique({ where: { token }, select: { id: true } });
-            if (pass) await requestWalletDelivery(tx, pass.id, ['GOOGLE']);
+        const requested = await requestGoogleProvisioning(db, token, client.issuerId);
+        // Only the durable worker writes to Google. Foreground retries cannot
+        // race background snapshots or create a second remote object.
+        worker.wake();
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+          const job = await db.walletDelivery.findUnique({
+            where: { passId_provider: { passId: requested.passId, provider: 'GOOGLE' } },
           });
-          worker.wake();
-        } catch {
-          logger.error({ code: 'WALLET_ENQUEUE_FAILED' }, 'Wallet recovery could not be scheduled');
+          if (job?.status === 'SUCCEEDED') return client.saveUrl(requested.objectId);
+          if (job?.status === 'FAILED') break;
+          await pause(100);
         }
+      } catch {
         logger.warn(
           { code: 'GOOGLE_SAVE_FAILED' },
           'Google Wallet save is temporarily unavailable',
         );
-        throw new AppError(503, 'GOOGLE_SAVE_FAILED', 'googleTryAgain');
       }
+      throw new AppError(503, 'GOOGLE_SAVE_FAILED', 'googleTryAgain');
     },
     async close(): Promise<void> {
       await worker.close();

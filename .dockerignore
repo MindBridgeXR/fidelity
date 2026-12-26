@@ -22,4 +22,5 @@
 **/*.p8
 **/*.key
 **/*service-account*.json
+**/fidelity-518817-*.json
 !scripts/certificates/apple-root-ca.pem

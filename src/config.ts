@@ -51,6 +51,10 @@ export const configSchema = z
     APPLE_SIGNER_CERT_BASE64: optionalSecret,
     APPLE_SIGNER_KEY_BASE64: optionalSecret,
     APPLE_WWDR_CERT_BASE64: optionalSecret,
+    GOOGLE_WALLET_ENABLED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     GOOGLE_ISSUER_ID: optionalSecret,
     GOOGLE_SERVICE_ACCOUNT_JSON_PATH: optionalSecret,
     GOOGLE_SERVICE_ACCOUNT_JSON: optionalSecret,

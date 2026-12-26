@@ -483,3 +483,205 @@ in-process session secret was used only for that offline check; no private
 configuration or staff session was changed. Container UID 1000 readability and
 an actual image build remain host/CI checks because no local Docker engine is
 installed. No Atlas connection, initialization, SMS, APNs call or deployment was run.
+
+## Optional Google Wallet loyalty passes
+
+Google Wallet is independent of Apple and is disabled by default. This release
+reuses `Pass.googleObjectId` (unique), the existing merchant membership, QR token,
+published program, and durable `WalletDelivery` queue. It does not migrate live
+memberships. `GoogleWalletProvisioning` records an explicit, verified request,
+not a save/installation. Existing purchases, identities, Apple registrations,
+roles and billing permissions are unaffected. Do not change issuer IDs after
+provisioning without a reviewed identity transition.
+
+### Private setup and configuration
+
+In Google Cloud project `fidelity-518817`, enable the Google Wallet API. The
+service account `fidelity-wallet@fidelity-518817.iam.gserviceaccount.com` must be a
+Developer on issuer **3388000000023264826** in Google Pay & Wallet Console (this
+is separate from Cloud IAM). Keep the issuer as a string. Use a downloaded
+service-account JSON key; do not put the JSON or key in an environment value.
+The implementation uses `google-auth-library` and the existing Google Wallet
+REST SDK. It does not need a native Android app, Android signing key or OAuth
+consent from enrolled customers.
+
+For local execution, keep the JSON **outside this checkout** and set these in
+server-only `.env` (substitute the real private absolute path):
+
+```dotenv
+GOOGLE_WALLET_ENABLED=true
+GOOGLE_ISSUER_ID=3388000000023264826
+GOOGLE_SERVICE_ACCOUNT_JSON_PATH=/Users/iadhhamdi/Projects/fidelity-credentials/google-service-account.json
+BASE_URL=https://app.joinfidelity.site
+WALLET_MOCK=false
+```
+
+Leave `GOOGLE_SERVICE_ACCOUNT_JSON` unset. Keep existing Apple, Twilio, session,
+and Atlas settings. `pnpm dev` runs the backend and continuous wallet worker;
+`pnpm build && pnpm start` runs the compiled application. Local localhost URLs
+cannot serve Google's public images. Real device testing needs this release
+running on the configured HTTPS origin; a local render does not provide that.
+No tunnel is created automatically. With `GOOGLE_WALLET_ENABLED=false`, the key
+is not read and Google configuration cannot disable Apple or the backend.
+
+On Lightsail, use the existing private read-only credential directory:
+
+```dotenv
+# /etc/fidelity/production.env (root-only)
+GOOGLE_WALLET_ENABLED=true
+GOOGLE_ISSUER_ID=3388000000023264826
+GOOGLE_SERVICE_ACCOUNT_JSON_PATH=/run/credentials/google-service-account.json
+```
+
+The existing `CREDENTIALS_DIR=/etc/fidelity/apple-wallet` bind mount exposes this
+file read-only at `/run/credentials/google-service-account.json`. Preserve the
+Apple files and their paths. Transfer the JSON over host-key-verified SSH/SCP
+using the existing deployment SSH key, for example:
+
+```sh
+scp -i "$FIDELITY_SSH_KEY" /private/path/google-service-account.json \
+  "$FIDELITY_SERVER:/home/ubuntu/fidelity-upload/google-service-account.json"
+# On the server, install with read access for runtime GID 1000:
+sudo install -o root -g 1000 -m 0640 \
+  /home/ubuntu/fidelity-upload/google-service-account.json \
+  /etc/fidelity/apple-wallet/google-service-account.json
+```
+
+Use a private upload directory and preserve the credential directory's existing
+traverse permissions for the runtime user. Do not make the key world-readable,
+copy it under `public`, commit it, print it, or include it in build arguments.
+The Docker context excludes credential directories and JSON outside its build
+allowlist. The production example remains placeholder-only and disabled.
+
+After a separately approved deployment, use the existing release commands:
+
+```sh
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" config --quiet
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" run --rm --no-deps -T --interactive=false app node dist/ops/check-production.js
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" --profile ops run --rm --no-deps db-init
+sudo bash "$FIDELITY_RELEASE_DIR/deploy/compose.sh" up -d --no-build --wait app caddy
+```
+
+`check-production` validates Google key readability, RSA signing configuration,
+issuer and HTTPS origin offline, without calling Google. `db-init` adds the
+Google provisioning metadata index through existing Atlas initialization; it
+neither seeds accounts nor converts customer progress. Existing Pass object-ID
+and wallet-delivery unique indexes continue to enforce identity and outbox
+uniqueness. Do not apply live initialization/migration as part of local testing.
+
+### Protected flow and updates
+
+- `GET /join/:slug/wallet` requires the verified browser handoff. Google is the
+  Android action; Apple is the iOS action with a Google alternative.
+- `POST /join/:slug/google` requires the two opaque cookies, merchant-bound CSRF,
+  unexpired handoff, genuine consumed `TWILIO_VERIFY` evidence and current merchant
+  eligibility. Browser-supplied customer/phone/object IDs are rejected.
+- The save button requests a private JSON save URL and then navigates to Google;
+  forms remain restricted to this origin by CSP. Without JavaScript, an explicit
+  save-link page is shown. Neither path automatically saves a pass.
+- The worker creates or patches the merchant/program LoyaltyClass and the stable
+  membership LoyaltyObject. The request waits up to 15 seconds; if Google is slow,
+  the durable job continues and the user can retry within the verified handoff
+  without another OTP. Signed save JWTs reference only the existing object ID and
+  allow `BASE_URL`'s origin. They are never stored, logged or shared-cached.
+- `GET /card/:token/google` cannot issue real passes; knowing a QR/card token is
+  insufficient. Mock previews remain previews. Mock-approved OTP never authorizes
+  real Google issuance.
+- `/assets/google/merchants/:id/logo.png` and `/hero.png` are public HTTPS branding
+  assets, independent of customer progress, QR tokens and membership data. Google
+  can fetch them without cookies. External arbitrary image URLs are not proxied.
+- Purchases, refunds/voids, program publication/assignment, service status and card
+  design publication use the existing transactional outbox. Google uses REST;
+  Apple keeps APNs and authenticated Wallet protocol callbacks. Revisions and
+  leases fence acknowledgements; each retry reads current loyalty state.
+- Object creation, generating a JWT, or opening it is **not proof of saving**.
+  No saved-state badge is invented. Scanning/saving awards no progress.
+
+### Android Demo Mode checklist (manual, after deployment)
+
+1. In Google Pay & Wallet Console, select issuer `3388000000023264826`, open
+   Google Wallet API → **Manage → Set up test accounts**. Add the Android user's
+   Google Account email (one per line) and choose **Update testers**.
+   Console UI names can vary; Admin/Developer issuer accounts are also eligible
+   in Demo Mode. This does not grant that person Fidelity staff access.
+2. On Android signed into that Google account, open the merchant's enrollment
+   URL, enter an owned number, and complete genuine SMS verification. Automated
+   tests never send SMS; this manual verification uses the configured Twilio service.
+3. Check the merchant, member name, tier, 15% starting discount, qualifying
+   purchase count and next-tier progress. Tap the official Add to Google Wallet
+   button and complete Google's save UI. `[TEST ONLY]` in Demo Mode is expected.
+4. Retry from the same verified browser and confirm the same object/card is used.
+   Test Arabic/RTL, desktop alternatives and the unchanged iPhone Apple action.
+5. Scan the Google QR in the correct merchant dashboard. Lookup alone must not
+   change progress. Confirm the externally applied discount once; check one
+   qualifying purchase, tier/discount for the next visit, and asynchronous updates
+   in both providers. Replayed confirmation must not add a second purchase.
+6. Verify a different merchant rejects the QR. Check void/refund and branding or
+   published-tier changes update the existing pass without changing its QR/identity.
+
+For public issuance, complete the Business Profile in Google Pay & Wallet
+Console, create/test a class and object, and use **Google Wallet API → Request
+publishing access** when available. Google reviews issuer publishing access;
+Developer authorization alone does not leave Demo Mode. Google's current guide
+says screenshots are no longer required to submit the request. Publishing access
+and class review are Google-controlled; the app does not mark a class APPROVED.
+
+Official references:
+
+- https://developers.google.com/wallet/retail/loyalty-cards/web
+- https://developers.google.com/wallet/retail/loyalty-cards/resources/brand-guidelines
+- https://developers.google.com/wallet/retail/loyalty-cards/test-and-go-live/request-publishing-access
+
+Focused offline/isolated verification:
+
+```sh
+pnpm typecheck
+pnpm build
+pnpm exec tsx scripts/test-wallet-enrollment.ts google-wallet.test.ts wallet-enrollment.test.ts
+```
+
+The helper uses a disposable Atlas `_test` database, never a local database, and
+only synthetic providers/credentials. It must not be pointed at live customer
+collections. No implementation test requests publishing access or changes real
+Google resources.
+
+### Google Wallet implementation files
+
+- Configuration/deployment: `src/config.ts`, `src/ops/production-config.ts`,
+  `src/ops/check-production.ts`, `.env.example`, `.env.production.example`,
+  `compose.production.yml`, `.gitignore`, `.dockerignore`, and this runbook.
+- Wallet/persistence: `src/wallet/google.ts`, `src/wallet/googleSync.ts`,
+  `src/wallet/googleProvisioning.ts`, `src/wallet/payload.ts`,
+  `src/wallet/update.ts`, `src/render/card.ts`, and `src/db/mongo.ts`.
+  The Mongo adapter also recognizes its wrapped duplicate-key error when
+  `createMany(skipDuplicates)` persists cached image bytes after a restart.
+- Routes/views/assets: `src/application.ts`, `src/routes/join.ts`,
+  `src/routes/card.ts`, `src/routes/googleAssets.ts`,
+  `src/views/enrollmentWallet.ts`, `src/views/wallet.ts`,
+  `public/google-wallet.js`, `public/enrollment.css`, and Google's unmodified
+  `public/add-to-google-wallet-en.svg` / `public/add-to-google-wallet-ar.svg`.
+- Focused tests: `tests/unit/google.test.ts`, `tests/unit/production.test.ts`,
+  `tests/unit/mongo-asset-duplicates.test.ts`, and
+  `tests/integration/google-wallet.test.ts`.
+
+### Google Wallet validation handoff — December 26, 2026
+
+Completed locally: TypeScript build/typecheck, focused lint/format checks,
+28 focused unit checks (including cached-image duplicate-key regression), all
+five Google Wallet scenarios together in a disposable Atlas database, three
+Apple enrollment/signing/callback regression scenarios, and six Android/Arabic
+layout and save-navigation checks with intercepted Google navigation. All SMS
+and Google provider responses in automated tests were simulated. No real Google
+resources or live customer records were used or changed, and no SMS was sent.
+
+The five Google integration scenarios cover genuine-adapter approval and
+concurrent retries/recovery, missing/pending/expired/mock/cross-merchant rejection,
+shared-program merchant isolation plus scanner confirmation/reversal/inactive
+state, transient provider failures with newer revisions, and disabled-provider
+behavior. Each isolated Atlas test database was cleaned up by its test helper.
+
+Still manual: configure the private JSON path, validate the actual credential
+file under the non-root runtime user, confirm issuer/API authorization, add an
+Android tester, deploy separately when approved, and perform a real Demo Mode
+save/update check. This implementation has not been deployed or enabled in the
+running production application. Keep the feature flag false until setup is ready.

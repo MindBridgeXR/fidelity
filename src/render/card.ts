@@ -29,6 +29,9 @@ export async function readCardData(db: Pick<PrismaClient, 'pass'>, token: string
     loyalty: undefined as
       ReturnType<typeof import('../commerce/rewards.js').rewardSummary> | undefined,
     customerName: pass.customer.name,
+    membershipVerified: Boolean(
+      pass.customer.mobileVerifiedAt && pass.customer.mobileVerifiedAt <= new Date(),
+    ),
     ...display,
     token: pass.token,
     version: serviceVersion(pass.updateTag.toString(), service),
@@ -71,6 +74,7 @@ export type RenderedCard = Omit<
   | 'progressIconCount'
   | 'progressPercent'
   | 'service'
+  | 'membershipVerified'
 > &
   Partial<
     Pick<
@@ -85,5 +89,6 @@ export type RenderedCard = Omit<
       | 'progressIconCount'
       | 'progressPercent'
       | 'service'
+      | 'membershipVerified'
     >
   >;

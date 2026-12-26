@@ -16,6 +16,7 @@ import { pino, type Logger } from 'pino';
 import { ZodError } from 'zod';
 import type { Config } from './config.js';
 import { messages, resolveLanguage } from './i18n/index.js';
+import { googleAssetRoutes } from './routes/googleAssets.js';
 import { assetRoutes } from './routes/assets.js';
 import { cardRoutes } from './routes/card.js';
 import { joinRoutes } from './routes/join.js';
@@ -206,6 +207,7 @@ export async function buildApp(options: {
     });
   }
   assetRoutes(app, config.STRIP_CACHE_DIR, assets);
+  googleAssetRoutes(app, db, config.STRIP_CACHE_DIR, assets);
   joinRoutes(
     app,
     db,

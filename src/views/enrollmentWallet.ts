@@ -9,6 +9,8 @@ export function enrollmentWalletPage(
   lang: Language,
   ready: boolean,
   userAgent = '',
+  googleReady = false,
+  csrfToken = '',
 ) {
   const ar = lang === 'ar',
     android = /Android/i.test(userAgent),
@@ -35,9 +37,13 @@ export function enrollmentWalletPage(
           ? `<p role="status">${ar ? 'إصدار Apple Wallet غير متاح حالياً. يمكنك استخدام بطاقة الويب.' : 'Apple Wallet issuance is currently unavailable. You can use your web card.'}</p>`
           : ''
     }
-    ${android ? `<p role="status">${ar ? 'Google Wallet غير متاح بعد. استخدم بطاقة الويب الخاصة بك.' : 'Google Wallet is not available yet. Use your web card.'}</p>` : ''}
-    <a class="${android ? 'primary' : 'secondary'}-button" href="/card/${e(card.token)}?lang=${lang}">${ar ? 'عرض بطاقة الويب' : 'Open web card'}</a>
+    ${googleReady ? `${ios ? `<details><summary>${ar ? 'خيار Google Wallet' : 'Google Wallet alternative'}</summary>` : ''}<form method="post" action="/join/${e(card.restaurant.slug)}/google?lang=${lang}" class="google-wallet-form"><input type="hidden" name="csrfToken" value="${e(csrfToken)}"><button type="submit" class="google-wallet-submit" aria-label="${ar ? 'إضافة إلى Google Wallet' : 'Add to Google Wallet'}"><img src="/assets/add-to-google-wallet-${lang}.svg" alt="${ar ? 'إضافة إلى Google Wallet' : 'Add to Google Wallet'}" height="48"></button><p role="alert" hidden>${ar ? 'Google Wallet غير متاح مؤقتاً. حاول مجدداً من هذه الصفحة.' : 'Google Wallet is temporarily unavailable. Try again from this page.'}</p></form><p>${ar ? 'أكمل الحفظ في Google Wallet. فتح الرابط لا يعني أن البطاقة حُفظت.' : 'Complete the save in Google Wallet. Opening the link does not confirm that the card was saved.'}</p>${ios ? '</details>' : ''}` : ''}
+    ${android && !googleReady ? `<p role="status">${ar ? 'Google Wallet غير متاح بعد. استخدم بطاقة الويب الخاصة بك.' : 'Google Wallet is not available yet. Use your web card.'}</p>` : ''}
+    <a class="${android && !googleReady ? 'primary' : 'secondary'}-button" href="/card/${e(card.token)}?lang=${lang}">${ar ? 'عرض بطاقة الويب' : 'Open web card'}</a>
   ${serviceDisclosure(lang, card.restaurant.name)}</section>`,
-    { head: '<link rel="stylesheet" href="/assets/enrollment.css">' },
+    {
+      head: '<link rel="stylesheet" href="/assets/enrollment.css">',
+      scripts: googleReady ? ['/assets/google-wallet.js'] : [],
+    },
   );
 }
