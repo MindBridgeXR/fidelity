@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="36" viewBox="0 0 132 36" role="img" aria-labelledby="title">
+  <title id="title">Fidelity</title>
+  <rect x="0" y="0.8125" width="34" height="34" rx="10px" fill="rgb(184, 236, 134)"/>
+  <text x="8.8125" y="25.8125" fill="rgb(19, 44, 33)" font-family="Georgia, serif" font-size="30px" font-style="italic" font-weight="400" letter-spacing="-0.8px">f.</text>
+  <text x="44" y="26" fill="rgb(242, 248, 239)" font-family="Inter, &quot;Segoe UI&quot;, Tahoma, Arial, sans-serif" font-size="23px" font-style="normal" font-weight="650" letter-spacing="-0.8px">Fidelity</text>
+  <text x="126.71875" y="21.0625" fill="rgb(184, 236, 134)" font-family="Inter, &quot;Segoe UI&quot;, Tahoma, Arial, sans-serif" font-size="10px" font-style="normal" font-weight="650" letter-spacing="-0.8px">●</text>
+</svg>
